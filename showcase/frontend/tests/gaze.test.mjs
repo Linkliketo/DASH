@@ -46,6 +46,11 @@ test("iris gaze mirror flips yaw but not pitch", () => {
   assert.ok(Math.abs(Math.hypot(mirrored.direction.x, mirrored.direction.y, mirrored.direction.z) - 1) < 1e-6);
 });
 
+test("low-confidence or edge iris geometry returns null", () => {
+  const points = shiftIris(baseLandmarks(), 0.05, 0);
+  assert.equal(estimateIrisGaze(points), null);
+});
+
 test("iris gaze returns null without valid irises", () => {
   const points = baseLandmarks();
   points[468] = undefined;

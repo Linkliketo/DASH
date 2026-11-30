@@ -80,6 +80,9 @@ export function estimateIrisGaze(landmarks) {
     -Math.cos(yaw) * Math.cos(pitch),
   );
   if (!direction) return null;
+  const confidence = 1 - Math.hypot(dx, dy) * 1.2;
+  // 几何边缘/低置信度不写 lookAt，也不画箭头；交给 52 eyeLook 或上一帧。
+  if (confidence < 0.3) return null;
 
   return {
     origin: {
@@ -91,11 +94,12 @@ export function estimateIrisGaze(landmarks) {
     yawDeg,
     pitchDeg,
     source: "iris",
-    confidence: clamp(1 - Math.hypot(dx, dy) * 1.2, 0.2, 1),
+    confidence: clamp(confidence, 0.3, 1),
     valid: true,
   };
 }
 
+// test-only helper；主路径使用 Avatar.setGaze 的 mirror 参数 + CSS 镜像。
 export function mirrorGaze(gaze) {
   if (!gaze) return null;
   const yawDeg = -gaze.yawDeg;

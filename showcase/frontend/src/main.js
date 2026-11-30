@@ -387,6 +387,8 @@ function resetOutputState() {
   videoFrames = [];
   mesh.clear();
   readout.reset();
+  gazeFrame = 0;
+  lastGaze = null;
   avatar?.resetPose();
 }
 
