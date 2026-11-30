@@ -1,15 +1,16 @@
 // 状态机与组装：landing / stage(camera|photo|video)
 // 感知全部在浏览器本地（MediaPipe Tasks JS），服务器只是静态托管 + 模型分发。
-import { Avatar } from "./avatar.js?v=14";
-import { MeshOverlay } from "./mesh.js?v=14";
-import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=14";
-import { SourceInput } from "./input.js?v=14";
-import { poseMetrics, handMetrics } from "./metrics.js?v=14";
-import { ensureEntry, fetchManifest, modelKind } from "./modelstore.js?v=14";
-import { createBenchmarkPanel } from "./benchmark.js?v=14";
-import { createAdapter } from "./adapters/registry.js?v=14";
-import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=14";
-import { processVideo } from "./video/pipeline.js?v=14";
+import { Avatar } from "./avatar.js?v=15";
+import { MeshOverlay } from "./mesh.js?v=15";
+import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=15";
+import { SourceInput } from "./input.js?v=15";
+import { poseMetrics, handMetrics } from "./metrics.js?v=15";
+import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=15";
+import * as perception from "./perception.js?v=15";
+import { createBenchmarkPanel } from "./benchmark.js?v=15";
+import { createAdapter } from "./adapters/registry.js?v=15";
+import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=15";
+import { processVideo } from "./video/pipeline.js?v=15";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -43,6 +44,7 @@ const els = {
   overlay: $("overlay"),
   overlayText: $("overlay-text"),
   overlayBtn: $("overlay-btn"),
+  benchScope: $("bench-scope"),
 };
 
 let state = "landing"; // landing | camera | photo | video
@@ -63,6 +65,19 @@ let processing = false;
 let cameraBusy = false;
 let cameraLoopActive = false;
 let modelSwitching = false;
+
+// B 模式 body 状态；实验性，仅手动启用。
+let poseLmVideo = null;
+let poseLmImage = null;
+let handLmVideo = null;
+let handLmImage = null;
+let fullBodyReady = false;
+let fullBodyLoading = null;
+let modeLoading = false;
+let lastPose = null;
+let lastHands = null;
+let bodyFrame = 0;
+let lastBodyTiming = { poseMs: 0, handMs: 0, totalMs: 0 };
 
 // 皮套人：manifest 条目 + 懒加载（首次需要时才下载/解析）
 const FALLBACK_AVATAR = {
@@ -124,6 +139,105 @@ function setAvatarError(text) {
   els.avatarError.textContent = text || "";
   els.avatarError.hidden = !text;
 }
+
+function syncModeUi() {
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    const active = btn.dataset.mode === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  const views = MODE_VIEWS[mode];
+  const saved = localStorage.getItem(mode === "b" ? "dash.view.body" : "dash.view");
+  const view = views.includes(saved) ? saved : (mode === "b" ? "half" : "head");
+  document.querySelectorAll(".view-btn").forEach((btn) => {
+    const visible = views.includes(btn.dataset.view);
+    btn.hidden = !visible;
+    btn.classList.toggle("active", visible && btn.dataset.view === view);
+  });
+  avatar?.setView(view);
+  if (els.benchScope) {
+    els.benchScope.textContent = mode === "b"
+      ? "A 模式 benchmark（face-only；B 模式 pose/hand 不计入结果）"
+      : "A 模式 benchmark · face + avatar";
+  }
+}
+
+// 全身模型只在 B 模式首次启用时加载；失败只降级 B，不影响 face。
+async function ensureFullBodyModels() {
+  if (fullBodyReady) return true;
+  if (fullBodyLoading) return fullBodyLoading;
+  fullBodyLoading = (async () => {
+    setStatus("正在加载全身模型…");
+    const [pose, hand] = await Promise.all([
+      ensureModel("pose_landmarker_lite"),
+      ensureModel("hand_landmarker"),
+    ]);
+    const poseBuf = await blobToBuffer(pose.blob);
+    const handBuf = await blobToBuffer(hand.blob);
+    const created = [];
+    try {
+      const pv = await perception.createPoseLandmarker(poseBuf, "VIDEO");
+      created.push(pv);
+      const pi = await perception.createPoseLandmarker(poseBuf, "IMAGE");
+      created.push(pi);
+      const hv = await perception.createHandLandmarker(handBuf, "VIDEO");
+      created.push(hv);
+      const hi = await perception.createHandLandmarker(handBuf, "IMAGE");
+      created.push(hi);
+      poseLmVideo = pv;
+      poseLmImage = pi;
+      handLmVideo = hv;
+      handLmImage = hi;
+      fullBodyReady = true;
+      return true;
+    } catch (error) {
+      for (const detector of created) {
+        try { detector.close(); } catch {}
+      }
+      throw error;
+    }
+  })();
+  try {
+    return await fullBodyLoading;
+  } catch (error) {
+    fullBodyReady = false;
+    poseLmVideo = poseLmImage = handLmVideo = handLmImage = null;
+    setStatus(`全身模型加载失败，继续仅面部：${error.message || error}`);
+    return false;
+  } finally {
+    fullBodyLoading = null;
+  }
+}
+
+async function setMode(next) {
+  if (modeLoading || (next !== "a" && next !== "b") || next === mode) return;
+  if (processing) {
+    setStatus("视频处理中，暂不能切换模式");
+    return;
+  }
+  modeLoading = true;
+  document.querySelectorAll(".mode-btn").forEach((btn) => { btn.disabled = true; });
+  try {
+    if (next === "b" && !(await ensureFullBodyModels())) {
+      syncModeUi();
+      return;
+    }
+    mode = next;
+    lastPose = null;
+    lastHands = null;
+    bodyFrame = 0;
+    avatar?.setPose(null, null);
+    avatar?.setHands({ left: null, right: null });
+    readout.rebuild(mode === "b" ? GROUPS_B : GROUPS_A);
+    syncModeUi();
+    // 实验性 B 模式不持久化：每次打开默认 A，避免低帧率模式自动进入。
+    setStatus(mode === "b" ? "全体识别 · 全身模式（实验）" : "仅面部识别 · 面部模式");
+  } finally {
+    modeLoading = false;
+    document.querySelectorAll(".mode-btn").forEach((btn) => { btn.disabled = false; });
+  }
+}
+
 
 // 拉 manifest，填充两个下拉；旧条目没有 kind 时按感知模型处理
 async function refreshModels(manifest) {
@@ -288,6 +402,22 @@ function flatLandmarks(lm) {
   return lm; // 已是 flat
 }
 
+function bodyExtras(frame) {
+  const extras = {};
+  if (frame?.poseImage) Object.assign(extras, poseMetrics(frame.poseImage) || {});
+  const left = handMetrics(frame?.hands?.left);
+  const right = handMetrics(frame?.hands?.right);
+  if (left) {
+    extras.indexCurlL = left.indexCurl;
+    extras.fistL = left.fist;
+  }
+  if (right) {
+    extras.indexCurlR = right.indexCurl;
+    extras.fistR = right.fist;
+  }
+  return extras;
+}
+
 function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false } = {}) {
   const blendshapes = normalizeBlendshapes(frame.blendshapes);
   const hasBlendshapes = !!(blendshapes && blendshapes.length > 0);
@@ -300,6 +430,10 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
     avatar.setHeadEuler(neutralHeadEuler(frame.headEuler), { mirror });
     els.renderIdle.hidden = true;
   }
+  if (mode === "b") {
+    avatar.setPose(frame.poseImage, frame.poseWorld);
+    avatar.setHands(frame.hands || { left: null, right: null });
+  }
   if (frame.landmarks && activeAdapter?.capabilities?.mesh === true) {
     mesh.draw(flatLandmarks(frame.landmarks));
   } else {
@@ -308,9 +442,9 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
   if (advanceReadout) {
     if (hasBlendshapes) {
       readout.clearUnavailable();
-      readout.update(blendshapes, {});
+      readout.update(blendshapes, mode === "b" ? bodyExtras(frame) : {});
     } else {
-      readout.update([], {});
+      readout.update([], mode === "b" ? bodyExtras(frame) : {});
       readout.setUnavailable("该模型无表情输出");
     }
   }
@@ -318,7 +452,9 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
 
 // 预计算一帧的读数分（视频回放模式用：读数跟随视频进度而非墙钟）
 function buildScores(frame) {
-  return blendshapeScores(frame.blendshapes);
+  const scores = { ...blendshapeScores(frame.blendshapes) };
+  if (mode === "b") Object.assign(scores, bodyExtras(frame));
+  return scores;
 }
 
 /* ---------------- 状态切换 ---------------- */
@@ -353,7 +489,12 @@ function backToLanding() {
   mesh.clear();
   readout.reset();
   videoFrames = [];
+  lastPose = null;
+  lastHands = null;
+  bodyFrame = 0;
   if (avatar) {
+    avatar.setPose(null, null);
+    avatar.setHands({ left: null, right: null });
     avatar.resetPose();
     avatar.setView("head");
   }
@@ -407,9 +548,33 @@ async function cameraLoop() {
       if (video.readyState >= 2 && activeAdapter && !cameraBusy) {
         cameraBusy = true;
         try {
-          const frame = await activeAdapter.infer(video, performance.now());
+          const ts = performance.now();
+          const slot = bodyFrame++;
+          if (mode === "b" && fullBodyReady) {
+            const bodyStart = performance.now();
+            let poseMs = 0;
+            let handMs = 0;
+            const schedule = perception.bodySchedule(slot);
+            if (schedule.pose) {
+              const t0 = performance.now();
+              try { lastPose = perception.toPose(poseLmVideo.detectForVideo(video, ts)); } catch { lastPose = null; }
+              poseMs = performance.now() - t0;
+            }
+            if (schedule.hand) {
+              const t0 = performance.now();
+              try { lastHands = perception.toHands(handLmVideo.detectForVideo(video, ts)); } catch { lastHands = null; }
+              handMs = performance.now() - t0;
+            }
+            if (schedule.pose || schedule.hand) {
+              lastBodyTiming = { poseMs, handMs, totalMs: performance.now() - bodyStart };
+              els.fps.title = `body pose ${lastBodyTiming.poseMs.toFixed(1)} ms / hand ${lastBodyTiming.handMs.toFixed(1)} ms`;
+            }
+          }
+          const frame = await activeAdapter.infer(video, ts);
           frameCount++;
-          if (frame && hasOutput(frame)) applyFrame(frame, { mirror: true });
+          const body = { ...(lastPose || {}), hands: lastHands };
+          if (frame && hasOutput(frame)) applyFrame({ ...frame, ...body }, { mirror: true });
+          else if (mode === "b" && (lastPose || lastHands)) applyFrame(body, { mirror: true });
           else {
             mesh.clear();
             readout.update([], {}); // 零值推进，轨道不冻结
@@ -446,7 +611,16 @@ async function startPhoto(file) {
       setStatus("没有检测到人脸，换一张试试");
       return;
     }
-    applyFrame(frame, { snap: true });
+    let body = {};
+    if (mode === "b" && poseLmImage && handLmImage) {
+      try {
+        body = {
+          ...(perception.toPose(poseLmImage.detect(bitmap)) || {}),
+          hands: perception.toHands(handLmImage.detect(bitmap)),
+        };
+      } catch {}
+    }
+    applyFrame({ ...frame, ...body }, { snap: true });
     setStatus("photo · 本地推理完成");
   } catch (e) {
     if (runId === photoRunId) setStatus(String(e.message || e));
@@ -523,9 +697,13 @@ async function startVideo(file) {
     if (runId !== videoRunId) return;
 
     setStatus("本地逐帧处理中…");
+    let bodyReady = mode === "b";
+    if (bodyReady && !(await ensureFullBodyModels())) bodyReady = false;
+    if (runId !== videoRunId) return;
     const frames = await processVideo(video, activeAdapter, {
       strideMs: 66,
       signal: controller.signal,
+      ...(bodyReady ? { poseLandmarker: poseLmImage, handLandmarker: handLmImage } : {}),
       onProgress: (done, total) => {
         if (runId === videoRunId) setStatus(`本地逐帧处理中… ${done}/${total}`);
       },
@@ -534,7 +712,7 @@ async function startVideo(file) {
 
     videoFrames = [];
     for (const item of frames) {
-      if (item.ok && hasOutput(item)) {
+      if ((item.ok && hasOutput(item)) || item.poseImage || item.hands) {
         item.scores = buildScores(item);
         videoFrames.push(item);
       }
@@ -653,6 +831,9 @@ function bindEvents() {
   els.btnBrowse.addEventListener("click", () => els.fileInput.click());
   els.btnSecondary.addEventListener("click", () => els.fileInput.click());
   els.stopBtn.addEventListener("click", backToLanding);
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setMode(btn.dataset.mode));
+  });
   els.modelSelect.addEventListener("change", onModelChange);
   els.faceModeSelect.addEventListener("change", () => {
     faceMode = els.faceModeSelect.value === "custom" ? "custom" : "preset";
@@ -672,7 +853,7 @@ function bindEvents() {
       document.querySelectorAll(".view-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       avatar.setView(btn.dataset.view);
-      localStorage.setItem("dash.view", btn.dataset.view); // 默认视角记忆
+      localStorage.setItem(mode === "b" ? "dash.view.body" : "dash.view", btn.dataset.view);
     });
   });
   els.fileInput.addEventListener("change", () => {
@@ -710,7 +891,13 @@ function routeFile(file) {
 /* ---------------- 周期任务：FPS 与无人脸检测 ---------------- */
 setInterval(() => {
   if (state !== "camera") return;
-  els.fps.textContent = `● ${(frameCount / 2).toFixed(0)} FPS`;
+  const fps = (frameCount / 2).toFixed(0);
+  els.fps.textContent = mode === "b"
+    ? `● ${fps} FPS · B body ${lastBodyTiming.totalMs.toFixed(0)}ms`
+    : `● ${fps} FPS`;
+  els.fps.dataset.bodyWorkMs = lastBodyTiming.totalMs.toFixed(1);
+  els.fps.dataset.poseMs = lastBodyTiming.poseMs.toFixed(1);
+  els.fps.dataset.handMs = lastBodyTiming.handMs.toFixed(1);
   frameCount = 0;
   if (performance.now() - lastFacePresentAt > 800 && lastFacePresentAt > 0) {
     els.nofaceBadge.hidden = false;
@@ -742,13 +929,10 @@ async function boot() {
   faceMode = savedFaceMode === "custom" ? "custom" : "preset";
   els.faceModeSelect.value = faceMode;
   entrance();
-  // A 版本只显示「面部」视角（B 版本二期开放后恢复三档）
-  document.querySelectorAll(".view-btn").forEach((b) => {
-    b.hidden = !MODE_VIEWS[mode].includes(b.dataset.view);
-  });
   try {
     avatar = new Avatar($("avatar-canvas"));
     avatar.setFaceMode(faceMode, { reapply: false });
+    syncModeUi();
   } catch {
     showOverlay("这个浏览器不支持 WebGL，换 Chrome / Edge 试试", false);
     return;
@@ -813,13 +997,7 @@ async function boot() {
   }
   setStatus(`待机（${modelCacheHit ? "模型来自本地缓存" : "模型已更新"} · 皮套人按需加载）`);
   bench?.setReady(true);
-  const savedView = localStorage.getItem("dash.view");
-  if (savedView && MODE_VIEWS[mode].includes(savedView)) {
-    avatar.setView(savedView);
-    document.querySelectorAll(".view-btn").forEach((b) =>
-      b.classList.toggle("active", b.dataset.view === savedView)
-    );
-  }
+  // 实验性 B 模式不自动恢复；每次打开默认 A。
 }
 
 boot();
