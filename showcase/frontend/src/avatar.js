@@ -2,10 +2,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils, VRMExpression, VRMExpressionMorphTargetBind } from "@pixiv/three-vrm";
-import { Rig } from "./rig.js?v=15";
-import { mapHeadEuler } from "./mirror.js?v=15";
-import { buildProfile, FaceMapper } from "./vrm_face/facemap.mjs?v=15";
-import { buildCustomProfile, CustomFaceMapper, groupBindsByMesh } from "./vrm_face/morphscan.mjs?v=15";
+import { Rig } from "./rig.js?v=16";
+import { mapHeadEuler } from "./mirror.js?v=16";
+import { buildProfile, FaceMapper } from "./vrm_face/facemap.mjs?v=16";
+import { buildCustomProfile, CustomFaceMapper, groupBindsByMesh } from "./vrm_face/morphscan.mjs?v=16";
 
 export class Avatar {
   constructor(canvas) {
@@ -17,6 +17,8 @@ export class Avatar {
     this._lastCats = null;
     this._lastHeadEuler = null;
     this._lastMirror = false;
+    this.gazeActive = false;
+    this.lastGaze = null;
     this._lastSnap = false;
     this._lastBlendAt = 0;
     this.faceProfile = null;
@@ -321,12 +323,31 @@ export class Avatar {
         E.setValue(name, weight);
       } catch {}
     }
-    if (out.lookAt?.mode === "bone" && this.vrm.lookAt) {
+    // 单一 lookAt writer：P2 iris gaze 活跃时不让 facemap 覆盖。
+    if (!this.gazeActive && out.lookAt?.mode === "bone" && this.vrm.lookAt) {
       this.vrm.lookAt.autoUpdate = false;
       this.vrm.lookAt.yaw = out.lookAt.yaw;
       this.vrm.lookAt.pitch = out.lookAt.pitch;
     }
     this.lastMapping = out.meta;
+  }
+
+  // P2 gaze writer：yaw/pitch 单位度，正 yaw 画面右，正 pitch 画面上。
+  // gaze=null 释放 writer，下一帧 facemap 的 52 eyeLook 可重新接管。
+  setGaze(gaze, { mirror = false } = {}) {
+    this.lastGaze = gaze || null;
+    if (!this.vrm?.lookAt) return;
+    if (!gaze) {
+      this.gazeActive = false;
+      return;
+    }
+    const maxYaw = this.faceProfile?.maxYaw ?? 30;
+    const maxPitch = this.faceProfile?.maxPitch ?? 20;
+    const clip = (v, limit) => Math.max(-limit, Math.min(limit, v));
+    this.gazeActive = true;
+    this.vrm.lookAt.autoUpdate = false;
+    this.vrm.lookAt.yaw = clip(mirror ? -gaze.yawDeg : gaze.yawDeg, maxYaw);
+    this.vrm.lookAt.pitch = clip(gaze.pitchDeg, maxPitch);
   }
 
   // 切换 preset / custom。先清零所有 expression，避免两套映射叠加。
@@ -388,6 +409,8 @@ export class Avatar {
     this._headCur = { x: 0, y: 0, z: 0 };
     this._lastHeadEuler = null;
     this._lastMirror = false;
+    this.gazeActive = false;
+    this.lastGaze = null;
     this._lastCats = null;
     this._lastSnap = false;
     this._lastBlendAt = 0;
