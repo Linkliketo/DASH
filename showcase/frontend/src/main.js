@@ -1,16 +1,17 @@
 // 状态机与组装：landing / stage(camera|photo|video)
 // 感知全部在浏览器本地（MediaPipe Tasks JS），服务器只是静态托管 + 模型分发。
-import { Avatar } from "./avatar.js?v=15";
-import { MeshOverlay } from "./mesh.js?v=15";
-import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=15";
-import { SourceInput } from "./input.js?v=15";
-import { poseMetrics, handMetrics } from "./metrics.js?v=15";
-import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=15";
-import * as perception from "./perception.js?v=15";
-import { createBenchmarkPanel } from "./benchmark.js?v=15";
-import { createAdapter } from "./adapters/registry.js?v=15";
-import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=15";
-import { processVideo } from "./video/pipeline.js?v=15";
+import { Avatar } from "./avatar.js?v=16";
+import { MeshOverlay } from "./mesh.js?v=16";
+import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=16";
+import { SourceInput } from "./input.js?v=16";
+import { poseMetrics, handMetrics } from "./metrics.js?v=16";
+import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=16";
+import * as perception from "./perception.js?v=16";
+import { estimateIrisGaze } from "./gaze.js?v=16";
+import { createBenchmarkPanel } from "./benchmark.js?v=16";
+import { createAdapter } from "./adapters/registry.js?v=16";
+import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=16";
+import { processVideo } from "./video/pipeline.js?v=16";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -78,6 +79,8 @@ let lastPose = null;
 let lastHands = null;
 let bodyFrame = 0;
 let lastBodyTiming = { poseMs: 0, handMs: 0, totalMs: 0 };
+let gazeFrame = 0;
+let lastGaze = null;
 
 // 皮套人：manifest 条目 + 懒加载（首次需要时才下载/解析）
 const FALLBACK_AVATAR = {
@@ -384,6 +387,8 @@ function resetOutputState() {
   videoFrames = [];
   mesh.clear();
   readout.reset();
+  gazeFrame = 0;
+  lastGaze = null;
   avatar?.resetPose();
 }
 
@@ -400,6 +405,22 @@ function flatLandmarks(lm) {
     return out;
   }
   return lm; // 已是 flat
+}
+
+function updateGaze(landmarks, force = false) {
+  if (!landmarks) {
+    lastGaze = null;
+    return null;
+  }
+  if (force || gazeFrame++ % 3 === 0) {
+    lastGaze = estimateIrisGaze(landmarks);
+  }
+  return lastGaze;
+}
+
+function gazeScores(gaze) {
+  if (!gaze?.valid) return {};
+  return { gazeYaw: gaze.yawDeg, gazePitch: gaze.pitchDeg };
 }
 
 function bodyExtras(frame) {
@@ -422,9 +443,14 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
   const blendshapes = normalizeBlendshapes(frame.blendshapes);
   const hasBlendshapes = !!(blendshapes && blendshapes.length > 0);
   const facePresent = hasOutput(frame);
+  const activeGaze = frame.gaze?.valid
+    ? frame.gaze
+    : updateGaze(frame.landmarks, snap);
   if (facePresent) {
     lastFacePresentAt = performance.now();
     els.nofaceBadge.hidden = true;
+    // 先声明 gaze writer，再让 facemap 写入 52 维表情；避免 lookAt 双写。
+    avatar.setGaze(activeGaze, { mirror });
     avatar.setBlendshapes(hasBlendshapes ? blendshapes : [], { mirror, snap });
     // 没有 headEuler 的模型也要把头回中性，不能保留上一帧姿态
     avatar.setHeadEuler(neutralHeadEuler(frame.headEuler), { mirror });
@@ -439,12 +465,14 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
   } else {
     mesh.clear();
   }
+  mesh.drawGaze(activeGaze);
   if (advanceReadout) {
+    const extras = { ...(mode === "b" ? bodyExtras(frame) : {}), ...gazeScores(activeGaze) };
     if (hasBlendshapes) {
       readout.clearUnavailable();
-      readout.update(blendshapes, mode === "b" ? bodyExtras(frame) : {});
+      readout.update(blendshapes, extras);
     } else {
-      readout.update([], mode === "b" ? bodyExtras(frame) : {});
+      readout.update([], extras);
       readout.setUnavailable("该模型无表情输出");
     }
   }
@@ -454,6 +482,7 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
 function buildScores(frame) {
   const scores = { ...blendshapeScores(frame.blendshapes) };
   if (mode === "b") Object.assign(scores, bodyExtras(frame));
+  if (frame.gaze?.valid) Object.assign(scores, gazeScores(frame.gaze));
   return scores;
 }
 
@@ -492,6 +521,8 @@ function backToLanding() {
   lastPose = null;
   lastHands = null;
   bodyFrame = 0;
+  gazeFrame = 0;
+  lastGaze = null;
   if (avatar) {
     avatar.setPose(null, null);
     avatar.setHands({ left: null, right: null });
