@@ -49,15 +49,33 @@ async function downloadWithProgress(url, sizeBytes, onProgress) {
   return new Blob(chunks);
 }
 
+async function sha256Hex(blob) {
+  if (!globalThis.crypto?.subtle) throw new Error("浏览器不支持 SHA-256 校验");
+  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function verifyEntry(entry, blob) {
+  if (entry.sizeBytes && blob.size !== entry.sizeBytes) return false;
+  if (entry.sha256) {
+    const hash = await sha256Hex(blob);
+    if (hash.toLowerCase() !== String(entry.sha256).toLowerCase()) return false;
+  }
+  return true;
+}
+
 export async function fetchManifest() {
   const resp = await fetch("models/manifest.json", { cache: "no-cache" });
   if (!resp.ok) throw new Error(`manifest download failed: HTTP ${resp.status}`);
   return resp.json();
 }
 
-// manifest 条目类型：旧条目没有 kind，一律按感知模型处理
+// manifest 条目类型：旧条目没有 kind，一律按感知模型处理。
+// aux（pose/hand）不进入 face 下拉，也不参与默认模型选择。
 export function modelKind(entry) {
-  return entry?.kind === "avatar" ? "avatar" : "perception";
+  if (entry?.kind === "avatar") return "avatar";
+  if (entry?.kind === "aux") return "aux";
+  return "perception";
 }
 
 // 确保拿到某个 manifest 条目的 Blob（缓存命中则零网络）；返回 { blob, entry, fromCache }
@@ -67,12 +85,15 @@ export async function ensureEntry(entry, onProgress) {
   if (cachedVer === entry.version) {
     try {
       const blob = await idbGet(entry.name);
-      if (blob) return { blob, entry, fromCache: true };
+      if (blob && await verifyEntry(entry, blob)) return { blob, entry, fromCache: true };
     } catch {
       // IndexedDB 不可用（隐私模式等）：退回网络下载
     }
   }
   const blob = await downloadWithProgress(entry.url, entry.sizeBytes, onProgress);
+  if (!(await verifyEntry(entry, blob))) {
+    throw new Error(`${entry.name} 资产校验失败（sizeBytes/SHA-256）`);
+  }
   try {
     await idbPut(entry.name, blob);
     localStorage.setItem(`dash.modelVer.${entry.name}`, entry.version);

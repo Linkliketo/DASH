@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DASH · 微表情皮套人</title>
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=11">
 <script type="importmap">
 {"imports":{
   "three": "./vendor/three.module.js",
@@ -78,8 +78,9 @@
       <!-- 版本开关：虚线框外侧下侧 -->
       <div class="mode-switch mono" id="mode-switch">
         <button class="mode-btn active" data-mode="a">仅面部识别</button>
-        <button class="mode-btn" data-mode="b" disabled title="二期开放">全体识别（二期）</button>
+        <button class="mode-btn" data-mode="b" title="实验性功能：当前性能未达 30 FPS">全体识别（实验）</button>
       </div>
+      <p class="hint" id="body-mode-note">B 模式为实验性功能，性能未达 30 FPS；真实摄像头方向尚未验收。</p>
 
       <div class="card-foot">
         <span class="hint" id="input-hint">* 全程本地运行 · 不上传任何图像</span>
@@ -143,6 +144,7 @@
         <h3>性能测试</h3>
         <span class="mono strip-tag">BENCHMARK · 30 FPS / 33 MS</span>
       </div>
+      <p class="bench-hint mono" id="bench-scope">A 模式 benchmark · face + avatar</p>
 
       <div class="bench-controls mono">
         <label>信号源
@@ -241,6 +243,6 @@
   </div>
 </div>
 
-<script type="module" src="src/main.js?v=14"></script>
+<script type="module" src="src/main.js?v=15"></script>
 </body>
 </html>

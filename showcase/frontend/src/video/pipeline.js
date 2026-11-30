@@ -1,3 +1,5 @@
+import { bodySchedule, toHands, toPose } from "../perception.js?v=15";
+
 function abortError() {
   return new DOMException("Aborted", "AbortError");
 }
@@ -8,6 +10,8 @@ export async function processVideo(video, adapter, options = {}) {
     signal,
     onProgress,
     seekTimeoutMs = 2500,
+    poseLandmarker = null,
+    handLandmarker = null,
   } = options;
 
   if (!Number.isFinite(strideMs) || strideMs <= 0) {
@@ -70,6 +74,8 @@ export async function processVideo(video, adapter, options = {}) {
       }
     });
 
+  let lastPose = null;
+  let lastHands = null;
   for (let t = 0, i = 0; t < durationMs; t += strideMs, i++) {
     if (signal?.aborted) throw abortError();
 
@@ -82,6 +88,15 @@ export async function processVideo(video, adapter, options = {}) {
     const frame = await adapter.infer(video, Math.round(t));
     if (signal?.aborted) throw abortError();
 
+    // B 模式 body 使用 IMAGE detector；与 face 一样按视频相对时间回放。
+    const schedule = bodySchedule(i);
+    if (poseLandmarker && schedule.pose) {
+      try { lastPose = toPose(poseLandmarker.detect(video)); } catch {}
+    }
+    if (handLandmarker && schedule.hand) {
+      try { lastHands = toHands(handLandmarker.detect(video)); } catch {}
+    }
+
     // 视频批处理使用请求的视频相对时间，避免 adapter 的 performance.now 基准污染回放。
     const timestampMs = Math.round(t);
     const item = { frame: i, timestampMs, ok: !!frame };
@@ -92,6 +107,11 @@ export async function processVideo(video, adapter, options = {}) {
       item.headEuler = frame.headEuler;
       item.aspect = Number.isFinite(frame.aspect) && frame.aspect > 0 ? frame.aspect : videoAspect;
     }
+    if (lastPose) {
+      item.poseImage = lastPose.poseImage;
+      item.poseWorld = lastPose.poseWorld;
+    }
+    if (lastHands) item.hands = lastHands;
 
     frames.push(item);
     if (onProgress) onProgress(frames.length, total);
