@@ -1,17 +1,19 @@
 // 状态机与组装：landing / stage(camera|photo|video)
 // 感知全部在浏览器本地（MediaPipe Tasks JS），服务器只是静态托管 + 模型分发。
-import { Avatar } from "./avatar.js?v=16";
-import { MeshOverlay } from "./mesh.js?v=16";
-import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=16";
-import { SourceInput } from "./input.js?v=16";
-import { poseMetrics, handMetrics } from "./metrics.js?v=16";
-import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=16";
-import * as perception from "./perception.js?v=16";
-import { estimateIrisGaze } from "./gaze.js?v=16";
-import { createBenchmarkPanel } from "./benchmark.js?v=16";
-import { createAdapter } from "./adapters/registry.js?v=16";
-import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=16";
-import { processVideo } from "./video/pipeline.js?v=16";
+import { Avatar } from "./avatar.js?v=17";
+import { MeshOverlay } from "./mesh.js?v=17";
+import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=17";
+import { SourceInput } from "./input.js?v=17";
+import { poseMetrics, handMetrics } from "./metrics.js?v=17";
+import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=17";
+import * as perception from "./perception.js?v=17";
+import { estimateIrisGaze } from "./gaze.js?v=17";
+import { createBenchmarkPanel } from "./benchmark.js?v=17";
+import { createAdapter } from "./adapters/registry.js?v=17";
+import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=17";
+import { processVideo } from "./video/pipeline.js?v=17";
+import { EmotionRuntime } from "./emotion/runtime.js?v=17";
+import { EmotionUI } from "./emotion/ui.js?v=17";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -42,6 +44,12 @@ const els = {
   stripTag: $("strip-tag"),
   polaroidRow: $("polaroid-row"),
   readoutEl: $("readout"),
+  emotionReadoutEl: $("emotion-readout"),
+  emotionOverlay: $("emotion-overlay"),
+  auDebug: $("au-debug"),
+  auIntensityBody: $("au-intensity-body"),
+  auPresenceBody: $("au-presence-body"),
+  auStats: $("au-stats"),
   overlay: $("overlay"),
   overlayText: $("overlay-text"),
   overlayBtn: $("overlay-btn"),
@@ -53,6 +61,7 @@ let camRunning = false;
 let lastFacePresentAt = 0;
 let frameCount = 0;
 let videoFrames = []; // video 模式：本地批处理的逐帧结果
+let videoEmotionFrames = []; // 每 250 ms 的情感样本，独立于 52 维表情
 let ready = false;    // 推理引擎 + 模型就绪前，三个输入按钮全部拦截
 
 // 感知实例（boot 时创建；切模型时重建）
@@ -107,6 +116,24 @@ let faceMode = "preset"; // preset | custom
 const input = new SourceInput({ box: els.sourceBox, image: els.sourceImage, video: els.sourceVideo });
 const mesh = new MeshOverlay(els.meshCanvas);
 const readout = new Readout(els.readoutEl);
+const emotionUI = new EmotionUI({
+  overlay: els.emotionOverlay,
+  readout: els.emotionReadoutEl,
+  auDebug: els.auDebug,
+  auIntensityBody: els.auIntensityBody,
+  auPresenceBody: els.auPresenceBody,
+  stats: els.auStats,
+});
+const emotionRuntime = new EmotionRuntime({
+  onStatus: (status, message) => {
+    if (status === "loading") emotionUI.setLoading();
+    else if (status === "disabled") emotionUI.setDisabled(message);
+    else if (status === "error") emotionUI.setUnavailable(message);
+    else if (status === "ready") emotionUI.setStats(emotionRuntime.stats);
+  },
+});
+window.__emotionRuntime = emotionRuntime;
+window.__emotionUI = emotionUI;
 let avatar = null;
 
 /* ---------------- 工具 ---------------- */
@@ -385,8 +412,11 @@ async function initDefaultAdapter(manifest, options) {
 
 function resetOutputState() {
   videoFrames = [];
+  videoEmotionFrames = [];
   mesh.clear();
   readout.reset();
+  emotionRuntime.reset();
+  emotionUI.reset();
   gazeFrame = 0;
   lastGaze = null;
   avatar?.resetPose();
@@ -486,6 +516,29 @@ function buildScores(frame) {
   return scores;
 }
 
+// P3b-2：LibreFace 只在有 478 landmarks 时运行；失败置 null，不影响 52/gaze/VRM。
+async function analyzeEmotionFor(source, landmarks, options = {}) {
+  if (!landmarks?.length || !source) {
+    emotionUI.setUnavailable("无脸，情感未更新");
+    return null;
+  }
+  const result = await emotionRuntime.analyze(source, landmarks, options);
+  if (!result) {
+    if (emotionRuntime.disabled) emotionUI.setDisabled("情感模型不可用，已回退 52 表情代理");
+    return null;
+  }
+  emotionUI.showResult(result);
+  emotionUI.setStats(emotionRuntime.stats);
+  return result;
+}
+
+async function emotionSampler(source, frame, timestampMs) {
+  if (!frame?.landmarks?.length) return null;
+  const result = await emotionRuntime.analyze(source, frame.landmarks, { force: true, timestampMs });
+  if (result) emotionUI.setStats(emotionRuntime.stats);
+  return result;
+}
+
 /* ---------------- 状态切换 ---------------- */
 function enterStage(mode_) {
   state = mode_;
@@ -493,6 +546,9 @@ function enterStage(mode_) {
   els.sourceView.hidden = false;
   els.polaroidRow.hidden = true;
   els.readoutEl.hidden = false;
+  els.emotionReadoutEl.hidden = false;
+  els.auDebug.hidden = false;
+  emotionUI.setLoading();
   els.stopBtn.hidden = false;
   els.btnSecondary.hidden = mode_ === "camera";
   els.btnSecondary.textContent = mode_ === "photo" ? "换一张" : "换一个";
@@ -517,7 +573,10 @@ function backToLanding() {
   input.stop(); // 会停掉 getUserMedia 的 tracks
   mesh.clear();
   readout.reset();
+  emotionRuntime.reset();
+  emotionUI.reset();
   videoFrames = [];
+  videoEmotionFrames = [];
   lastPose = null;
   lastHands = null;
   bodyFrame = 0;
@@ -536,6 +595,8 @@ function backToLanding() {
   els.dropzone.hidden = false;
   els.polaroidRow.hidden = false;
   els.readoutEl.hidden = true;
+  els.emotionReadoutEl.hidden = true;
+  els.auDebug.hidden = true;
   els.stopBtn.hidden = true;
   els.btnSecondary.hidden = true;
   els.nofaceBadge.hidden = true;
@@ -604,11 +665,16 @@ async function cameraLoop() {
           const frame = await activeAdapter.infer(video, ts);
           frameCount++;
           const body = { ...(lastPose || {}), hands: lastHands };
-          if (frame && hasOutput(frame)) applyFrame({ ...frame, ...body }, { mirror: true });
-          else if (mode === "b" && (lastPose || lastHands)) applyFrame(body, { mirror: true });
-          else {
+          if (frame && hasOutput(frame)) {
+            applyFrame({ ...frame, ...body }, { mirror: true });
+            if (frame.landmarks?.length) void analyzeEmotionFor(els.sourceVideo, frame.landmarks);
+          } else if (mode === "b" && (lastPose || lastHands)) {
+            applyFrame(body, { mirror: true });
+            emotionUI.setUnavailable("无脸，情感未更新");
+          } else {
             mesh.clear();
             readout.update([], {}); // 零值推进，轨道不冻结
+            emotionUI.setUnavailable("无脸，情感未更新");
           }
         } catch {
           // 时间戳回退等瞬时错误跳过这一帧
@@ -652,6 +718,7 @@ async function startPhoto(file) {
       } catch {}
     }
     applyFrame({ ...frame, ...body }, { snap: true });
+    await analyzeEmotionFor(bitmap, frame.landmarks, { force: true, timestampMs: 0 });
     setStatus("photo · 本地推理完成");
   } catch (e) {
     if (runId === photoRunId) setStatus(String(e.message || e));
@@ -735,6 +802,8 @@ async function startVideo(file) {
       strideMs: 66,
       signal: controller.signal,
       ...(bodyReady ? { poseLandmarker: poseLmImage, handLandmarker: handLmImage } : {}),
+      emotionSampler,
+      emotionSampleMs: 250,
       onProgress: (done, total) => {
         if (runId === videoRunId) setStatus(`本地逐帧处理中… ${done}/${total}`);
       },
@@ -742,12 +811,21 @@ async function startVideo(file) {
     if (runId !== videoRunId) return;
 
     videoFrames = [];
+    videoEmotionFrames = [];
     for (const item of frames) {
       if ((item.ok && hasOutput(item)) || item.poseImage || item.hands) {
         item.scores = buildScores(item);
         videoFrames.push(item);
+        if (item.emotion) {
+          videoEmotionFrames.push({
+            timestampMs: item.timestampMs,
+            scores: emotionUI.playbackScores(item.emotion),
+            emotion: item.emotion,
+          });
+        }
       }
     }
+    window.__p3b2Debug = { videoFrames: videoFrames.length, emotionSamples: videoEmotionFrames.length };
     setStatus(`video · 已处理 ${videoFrames.length} 帧 · 播放即同步`);
   } catch (e) {
     if (e.name !== "AbortError" && runId === videoRunId) {
@@ -774,7 +852,13 @@ function onVideoTime() {
   if (best >= 0 && t - videoFrames[best].timestampMs < 600) {
     applyFrame(videoFrames[best], { advanceReadout: false, snap: true });
   }
-  readout.renderPlayback(videoFrames, t); // 读数轴跟随视频进度（可回拖）
+  readout.renderPlayback(videoFrames, t); // 52 维读数轴跟随视频进度（可回拖）
+  let emotionSample = null;
+  for (const sample of videoEmotionFrames) {
+    if (sample.timestampMs > t) break;
+    emotionSample = sample;
+  }
+  emotionUI.renderPlayback(videoEmotionFrames, t, emotionSample?.emotion || null);
 }
 
 /* ---------------- 感知模型下拉（客户端切换；蒸馏 ONNX 二期加入） ---------------- */
