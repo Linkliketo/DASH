@@ -350,9 +350,10 @@ export class FaceMapper {
       oh: v("mouthFunnel"),
     };
 
-    // 口型组和情绪组分别归一，避免多个 expression 叠加过驱动。
-    normalizeGroup(values, MOUTH_KEYS.filter((key) => aliases[key]));
-    normalizeGroup(values, EMOTION_KEYS.filter((key) => aliases[key]));
+    // P4b：不做整组硬归一化；只对超过软上限的组做轻度压缩，
+    // 避免 smiling 把同组 mouth/emotion 细节按比例压掉。
+    softLimitGroup(values, MOUTH_KEYS.filter((key) => aliases[key]));
+    softLimitGroup(values, EMOTION_KEYS.filter((key) => aliases[key]));
 
     const expressions = {};
     const put = (canonical, actual) => {
@@ -442,11 +443,16 @@ export class FaceMapper {
   }
 }
 
-function normalizeGroup(values, keys) {
+// P4b soft limit: keep individual expression weights and only compress the
+// excess above a group ceiling. This preserves detail instead of hard-normalizing
+// a smile/stretch impulse into 0.58/0.42.
+export const SOFT_GROUP_MAX = 1.25;
+function softLimitGroup(values, keys, softMax = SOFT_GROUP_MAX) {
   let sum = 0;
   for (const key of keys) sum += values[key] ?? 0;
-  if (sum <= 1) return;
-  for (const key of keys) values[key] = (values[key] ?? 0) / sum;
+  if (sum <= softMax) return;
+  const scale = softMax / sum;
+  for (const key of keys) values[key] = (values[key] ?? 0) * scale;
 }
 
 /**
