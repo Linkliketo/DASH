@@ -55,15 +55,8 @@ function rotationFromMatrix(data) {
   return r;
 }
 
-function transpose3(r) {
-  return [
-    [r[0][0], r[1][0], r[2][0]],
-    [r[0][1], r[1][1], r[2][1]],
-    [r[0][2], r[1][2], r[2][2]],
-  ];
-}
 
-// eulerFromMatrix 的逆：实际 head->camera 矩阵是 Rz(z)Ry(y)Rx(x) 的转置。
+// eulerFromMatrix 的逆：head->camera 矩阵为 Rz(z)Ry(y)Rx(x)。
 function rotationFromEuler(e) {
   if (!e || ![e.x, e.y, e.z].every(Number.isFinite)) return null;
   const x = (e.x * Math.PI) / 180;
@@ -72,12 +65,11 @@ function rotationFromEuler(e) {
   const cx = Math.cos(x), sx = Math.sin(x);
   const cy = Math.cos(y), sy = Math.sin(y);
   const cz = Math.cos(z), sz = Math.sin(z);
-  const r = [
+  return [
     [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
     [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
     [-sy, cy * sx, cy * cx],
   ];
-  return transpose3(r);
 }
 
 function headToCameraInverse(rotation, camera) {
