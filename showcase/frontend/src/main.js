@@ -12,7 +12,7 @@ import { createBenchmarkPanel } from "./benchmark.js?v=17";
 import { createAdapter } from "./adapters/registry.js?v=17";
 import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=17";
 import { processVideo } from "./video/pipeline.js?v=17";
-import { EmotionRuntime } from "./emotion/runtime.js?v=17";
+import { EmotionRuntime } from "./emotion/runtime.js?v=18";
 import { EmotionUI } from "./emotion/ui.js?v=17";
 
 const $ = (id) => document.getElementById(id);

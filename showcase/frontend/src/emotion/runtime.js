@@ -4,6 +4,8 @@ import { EMOTION_MODELS, EMOTION_MODEL_BYTES, LIBREFACE_LICENSE } from "./models
 const LIVE_INTERVAL_MS = 250;
 const SLOW_INTERVAL_MS = 500;
 const MAX_FAILURES = 3;
+// 四份 ONNX 合计约 90.6 MB；公网首次加载可能超过 20 s，必须与推理超时分离。
+const MODEL_LOAD_TIMEOUT_MS = 300000;
 
 export class LiveGate {
   constructor() { this.busy = false; }
@@ -100,7 +102,7 @@ export class EmotionRuntime {
     this.loadPromise = this._request(
       { type: "load", config: { models: EMOTION_MODELS } },
       [],
-      20000,
+      MODEL_LOAD_TIMEOUT_MS,
     ).then((result) => {
       this.stats.provider = result.provider || "wasm";
       this.stats.loadMs = result.totalLoadMs ?? null;
