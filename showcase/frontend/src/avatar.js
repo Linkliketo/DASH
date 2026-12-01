@@ -2,10 +2,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils, VRMExpression, VRMExpressionMorphTargetBind } from "@pixiv/three-vrm";
-import { Rig } from "./rig.js?v=17";
-import { mapHeadEuler } from "./mirror.js?v=17";
-import { buildProfile, FaceMapper } from "./vrm_face/facemap.mjs?v=17";
-import { buildCustomProfile, CustomFaceMapper, groupBindsByMesh } from "./vrm_face/morphscan.mjs?v=17";
+import { Rig } from "./rig.js?v=19";
+import { mapHeadEuler } from "./mirror.js?v=19";
+import { buildProfile, FaceMapper } from "./vrm_face/facemap.mjs?v=19";
+import { buildCustomProfile, CustomFaceMapper, groupBindsByMesh } from "./vrm_face/morphscan.mjs?v=19";
 
 export class Avatar {
   constructor(canvas) {
@@ -332,8 +332,8 @@ export class Avatar {
     this.lastMapping = out.meta;
   }
 
-  // P2 gaze writer：yaw/pitch 单位度，正 yaw 画面右，正 pitch 画面上。
-  // gaze=null 释放 writer，下一帧 facemap 的 52 eyeLook 可重新接管。
+  // P2.1 gaze writer：camera 方向用于箭头，headLocal 方向用于 VRM lookAt。
+  // 单位度，正 yaw 画面右，正 pitch 画面上；gaze=null 释放 writer。
   setGaze(gaze, { mirror = false } = {}) {
     this.lastGaze = gaze || null;
     if (!this.vrm?.lookAt) return;
@@ -346,8 +346,10 @@ export class Avatar {
     const clip = (v, limit) => Math.max(-limit, Math.min(limit, v));
     this.gazeActive = true;
     this.vrm.lookAt.autoUpdate = false;
-    this.vrm.lookAt.yaw = clip(mirror ? -gaze.yawDeg : gaze.yawDeg, maxYaw);
-    this.vrm.lookAt.pitch = clip(gaze.pitchDeg, maxPitch);
+    const yawDeg = gaze.headLocal?.yawDeg ?? gaze.yawDeg;
+    const pitchDeg = gaze.headLocal?.pitchDeg ?? gaze.pitchDeg;
+    this.vrm.lookAt.yaw = clip(mirror ? -yawDeg : yawDeg, maxYaw);
+    this.vrm.lookAt.pitch = clip(pitchDeg, maxPitch);
   }
 
   // 切换 preset / custom。先清零所有 expression，避免两套映射叠加。

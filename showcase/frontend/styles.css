@@ -923,3 +923,5 @@ a.link-card:hover { transform: rotate(0deg) translateY(-4px); }
   .emotion-overlay-row { grid-template-columns: 58px 1fr 38px; gap: 4px; }
   .au-debug-grid { grid-template-columns: 1fr; gap: 10px; }
 }
+
+.gaze-debug { font-size: 10px; color: var(--ink-soft); opacity: 0.85; }

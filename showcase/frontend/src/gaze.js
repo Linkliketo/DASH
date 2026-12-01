@@ -1,5 +1,6 @@
-// P2 gaze：LibreFace 2.0 权重当前不可达，先用 MediaPipe 478 虹膜几何 fallback。
-// 输入 landmarks 为 MediaPipe 归一化坐标；输出固定 gaze 契约。
+// P2.1 gaze：MediaPipe 478 虹膜几何 + 头部姿态补偿。
+// 输入 landmarks 为 MediaPipe 归一化坐标；camera 方向用于画面箭头，
+// headLocal 方向用于 VRM lookAt。LibreFace gaze 仍不接入。
 const LEFT_EYE_CORNERS = [33, 133];
 const RIGHT_EYE_CORNERS = [362, 263];
 const LEFT_IRIS = [468, 469, 470, 471, 472];
@@ -24,6 +25,62 @@ function unit(x, y, z) {
   return { x: x / length, y: y / length, z: z / length };
 }
 
+function anglesFromDirection(direction) {
+  if (!direction) return null;
+  const yaw = Math.atan2(direction.x, -direction.z) * 180 / Math.PI;
+  const pitch = Math.asin(clamp(direction.y, -1, 1)) * 180 / Math.PI;
+  return { yawDeg: yaw, pitchDeg: pitch };
+}
+
+function directionFromAngles(yawDeg, pitchDeg) {
+  const yaw = (yawDeg * Math.PI) / 180;
+  const pitch = (pitchDeg * Math.PI) / 180;
+  return unit(
+    Math.sin(yaw) * Math.cos(pitch),
+    Math.sin(pitch),
+    -Math.cos(yaw) * Math.cos(pitch),
+  );
+}
+
+function rotationFromMatrix(data) {
+  if (!data || data.length < 16) return null;
+  const d = Array.from(data);
+  // MediaPipe Tasks JS 的 16 个浮点是列主序；转成 row-major R。
+  const r = [
+    [d[0], d[4], d[8]],
+    [d[1], d[5], d[9]],
+    [d[2], d[6], d[10]],
+  ];
+  if (!r.flat().every(Number.isFinite)) return null;
+  return r;
+}
+
+
+// eulerFromMatrix 的逆：head->camera 矩阵为 Rz(z)Ry(y)Rx(x)。
+function rotationFromEuler(e) {
+  if (!e || ![e.x, e.y, e.z].every(Number.isFinite)) return null;
+  const x = (e.x * Math.PI) / 180;
+  const y = (e.y * Math.PI) / 180;
+  const z = (e.z * Math.PI) / 180;
+  const cx = Math.cos(x), sx = Math.sin(x);
+  const cy = Math.cos(y), sy = Math.sin(y);
+  const cz = Math.cos(z), sz = Math.sin(z);
+  return [
+    [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+    [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+    [-sy, cy * sx, cy * cx],
+  ];
+}
+
+function headToCameraInverse(rotation, camera) {
+  if (!rotation || !camera) return null;
+  // R = head->camera；R^T * camera = head-local。
+  const x = rotation[0][0] * camera.x + rotation[1][0] * camera.y + rotation[2][0] * camera.z;
+  const y = rotation[0][1] * camera.x + rotation[1][1] * camera.y + rotation[2][1] * camera.z;
+  const z = rotation[0][2] * camera.x + rotation[1][2] * camera.y + rotation[2][2] * camera.z;
+  return unit(x, y, z);
+}
+
 /**
  * MediaPipe 虹膜几何 fallback。
  * - origin.x/y：478 点包围盒中心
@@ -32,7 +89,7 @@ function unit(x, y, z) {
  * - direction：yaw/pitch 转单位向量，+x 右、+y 上、-z 前方
  * 返回 null 表示不可用；调用方保留 52 eyeLook 或上一帧。
  */
-export function estimateIrisGaze(landmarks) {
+export function estimateIrisGaze(landmarks, options = {}) {
   if (!Array.isArray(landmarks) || landmarks.length < 478) return null;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, zSum = 0;
   for (let i = 0; i < 478; i++) {
@@ -84,15 +141,39 @@ export function estimateIrisGaze(landmarks) {
   // 几何边缘/低置信度不写 lookAt，也不画箭头；交给 52 eyeLook 或上一帧。
   if (confidence < 0.3) return null;
 
+  const camera = {
+    direction,
+    yawDeg,
+    pitchDeg,
+  };
+  const matrixRotation = rotationFromMatrix(options?.headMatrix);
+  const eulerRotation = matrixRotation ? null : rotationFromEuler(options?.headEuler);
+  const headRotation = matrixRotation || eulerRotation;
+  const headDirection = headRotation ? headToCameraInverse(headRotation, direction) : direction;
+  const headAngles = anglesFromDirection(headDirection);
+  const headCompensation = matrixRotation ? "matrix" : (eulerRotation ? "euler" : "none");
+  const headLocal = headDirection && headAngles
+    ? { direction: headDirection, yawDeg: headAngles.yawDeg, pitchDeg: headAngles.pitchDeg }
+    : { ...camera };
+  const headEuler = options?.headEuler;
   return {
     origin: {
       x: (minX + maxX) / 2,
       y: (minY + maxY) / 2,
       z: zSum / 468,
     },
+    // 兼容 P2：顶层 direction/yaw/pitch 仍是 camera 方向。
     direction,
     yawDeg,
     pitchDeg,
+    camera,
+    headLocal,
+    headCompensation,
+    meta: {
+      headCompensation,
+      headYawDeg: Number.isFinite(headEuler?.y) ? headEuler.y : null,
+      headPitchDeg: Number.isFinite(headEuler?.x) ? headEuler.x : null,
+    },
     source: "iris",
     confidence: clamp(confidence, 0.3, 1),
     valid: true,
@@ -102,19 +183,27 @@ export function estimateIrisGaze(landmarks) {
 // test-only helper；主路径使用 Avatar.setGaze 的 mirror 参数 + CSS 镜像。
 export function mirrorGaze(gaze) {
   if (!gaze) return null;
-  const yawDeg = -gaze.yawDeg;
-  const pitchDeg = gaze.pitchDeg;
-  const yaw = (yawDeg * Math.PI) / 180;
-  const pitch = (pitchDeg * Math.PI) / 180;
+  const cameraYaw = gaze.camera?.yawDeg ?? gaze.yawDeg;
+  const headYaw = gaze.headLocal?.yawDeg ?? cameraYaw;
+  const cameraDirection = directionFromAngles(-cameraYaw, gaze.camera?.pitchDeg ?? gaze.pitchDeg);
+  const headDirection = directionFromAngles(-headYaw, gaze.headLocal?.pitchDeg ?? gaze.pitchDeg);
   return {
     ...gaze,
-    yawDeg,
-    pitchDeg,
-    direction: unit(
-      Math.sin(yaw) * Math.cos(pitch),
-      Math.sin(pitch),
-      -Math.cos(yaw) * Math.cos(pitch),
-    ),
+    yawDeg: -gaze.yawDeg,
+    pitchDeg: gaze.pitchDeg,
+    direction: cameraDirection,
+    camera: {
+      ...(gaze.camera || {}),
+      yawDeg: -cameraYaw,
+      pitchDeg: gaze.camera?.pitchDeg ?? gaze.pitchDeg,
+      direction: cameraDirection,
+    },
+    headLocal: {
+      ...(gaze.headLocal || {}),
+      yawDeg: -headYaw,
+      pitchDeg: gaze.headLocal?.pitchDeg ?? gaze.pitchDeg,
+      direction: headDirection,
+    },
     valid: true,
   };
 }

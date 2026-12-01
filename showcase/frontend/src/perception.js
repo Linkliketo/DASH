@@ -8,7 +8,7 @@ import {
   FilesetResolver,
   HandLandmarker,
   PoseLandmarker,
-} from "../vendor/vision/vision_bundle.mjs?v=17";
+} from "../vendor/vision/vision_bundle.mjs?v=19";
 
 let _fileset = null;
 
@@ -121,6 +121,8 @@ export function toFrame(result, aspect = null) {
   return {
     blendshapes: result.faceBlendshapes?.[0]?.categories ?? null,
     landmarks: face,
+    // 头姿补偿优先使用原始 4x4；headEuler 仅作 fallback。
+    headMatrix: result.facialTransformationMatrixes?.[0]?.data ?? null,
     headEuler: eulerFromMatrix(result.facialTransformationMatrixes?.[0]?.data),
     aspect: Number.isFinite(aspect) && aspect > 0 ? aspect : null,
   };

@@ -17,9 +17,10 @@
 ```
 
 - 虹膜：468–472 / 473–477；眼角：33/133、362/263。
-- 不做头姿补偿；头姿变化会污染虹膜相对偏移，这是当前限制。
+- P2.1 已加入头姿补偿：顶层 camera 仍供箭头，新增 `headLocal` 供 VRM；优先用 facialTransformationMatrix，缺失时用 headEuler，再缺失回退 camera。
 - 无虹膜、低可见度或几何异常返回 `null`，不写 `lookAt`；由既有 52 eyeLook 或上一帧接管。
-- 2D 箭头画在源画面上；VRM 通过单一 `lookAt` writer 消费同一个 gaze 结果。
+- 2D 箭头画在源画面上并使用 camera 方向；VRM 通过单一 `lookAt` writer 消费 headLocal。
+- P2.1 详细验收见 `doc/P2.1_GAZE.md`。
 - camera 约每 3 帧更新一次；photo/video 每帧更新。
 
 ## LibreFace 2.0 探测结论
