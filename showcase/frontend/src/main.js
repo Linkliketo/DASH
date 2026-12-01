@@ -697,6 +697,7 @@ async function startPhoto(file) {
   }
   if (!(await ensureAvatarLoaded())) return;
   const runId = ++photoRunId;
+  emotionRuntime.reset();
   enterStage("photo");
   setStatus("分析照片中…（本地推理）");
   try {
@@ -719,6 +720,7 @@ async function startPhoto(file) {
     }
     applyFrame({ ...frame, ...body }, { snap: true });
     await analyzeEmotionFor(bitmap, frame.landmarks, { force: true, timestampMs: 0 });
+    if (runId !== photoRunId) return;
     setStatus("photo · 本地推理完成");
   } catch (e) {
     if (runId === photoRunId) setStatus(String(e.message || e));

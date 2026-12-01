@@ -5,6 +5,16 @@ const LIVE_INTERVAL_MS = 250;
 const SLOW_INTERVAL_MS = 500;
 const MAX_FAILURES = 3;
 
+export class LiveGate {
+  constructor() { this.busy = false; }
+  tryStart() {
+    if (this.busy) return false;
+    this.busy = true;
+    return true;
+  }
+  finish() { this.busy = false; }
+}
+
 function percentile(values, p) {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -21,7 +31,7 @@ export class EmotionRuntime {
     this.lastResult = null;
     this.lastAt = 0;
     this.nextAllowedAt = 0;
-    this.inFlight = false;
+    this.liveGate = new LiveGate();
     this.disabled = false;
     this.generation = 0;
     this.latencies = [];
@@ -137,14 +147,16 @@ export class EmotionRuntime {
     if (this.disabled) return null;
     if (!landmarks?.length || !source) return null;
     const now = performance.now();
-    if (!force && now < this.nextAllowedAt) return null;
-    if (!force && this.inFlight) return null;
-    this.nextAllowedAt = now + this.intervalMs;
-    if (!(await this.ensure())) return null;
+    const live = !force;
+    if (live) {
+      if (now < this.nextAllowedAt) return null;
+      if (!this.liveGate.tryStart()) return null;
+      this.nextAllowedAt = now + this.intervalMs;
+    }
 
     const generation = this.generation;
-    this.inFlight = true;
     try {
+      if (!(await this.ensure())) return null;
       const aligned = alignFace(source, landmarks);
       const result = await this._request(
         { type: "infer", rgb: aligned.rgb },
@@ -173,7 +185,7 @@ export class EmotionRuntime {
       if (generation === this.generation) this._fail(error?.error || String(error));
       return null;
     } finally {
-      this.inFlight = false;
+      if (live) this.liveGate.finish();
     }
   }
 
@@ -181,7 +193,6 @@ export class EmotionRuntime {
     this.generation++;
     this.lastResult = null;
     this.lastAt = 0;
-    this.inFlight = false;
     this.nextAllowedAt = 0;
   }
 }

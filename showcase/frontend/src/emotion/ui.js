@@ -98,6 +98,8 @@ export class EmotionUI {
       this.setUnavailable("无情感结果");
       return;
     }
+    this.status = "ready";
+    this.statusMessage = "";
     this.readoutEl.classList.remove("is-unavailable");
     this.readout.clearUnavailable();
     this.readout.update(emotionToCats(EMOTION_KEYS.map((key) => result.emotion[key])));
@@ -109,10 +111,13 @@ export class EmotionUI {
   // Video playback: timeline follows video time; overlay/AU use the latest sample.
   renderPlayback(frames, tMs, sample = null) {
     if (!frames.length) {
+      // 模型失败/禁用时，playback 不能把 fallback 文案覆盖成“加载中”。
+      if (this.status === "disabled" || this.status === "error") return;
       this.setUnavailable("情感样本加载中…");
       return;
     }
     if (!sample?.emotion) {
+      if (this.status === "disabled" || this.status === "error") return;
       this.setUnavailable("该时段无情感样本");
       return;
     }
@@ -128,22 +133,26 @@ export class EmotionUI {
     return emotionToScores(EMOTION_KEYS.map((key) => result?.emotion?.[key] ?? 0));
   }
 
-  setLoading() {
-    this.setUnavailable("情感模型加载中…");
-  }
-
-  setUnavailable(message) {
+  _showUnavailable(message, status) {
+    this.status = status;
+    this.statusMessage = message || "";
     this.readoutEl.classList.add("is-unavailable");
     this.readout.setUnavailable(message);
     this._setOverlay(null);
     this._setAU(null);
   }
 
+  setLoading() {
+    if (this.status === "disabled") return;
+    this._showUnavailable("情感模型加载中…", "loading");
+  }
+
+  setUnavailable(message) {
+    this._showUnavailable(message, "error");
+  }
+
   setDisabled(message) {
-    this.readoutEl.classList.add("is-unavailable");
-    this.readout.setUnavailable(message || "情感模型不可用，已回退 52 表情代理");
-    this._setOverlay(null);
-    this._setAU(null);
+    this._showUnavailable(message || "情感模型不可用，已回退 52 表情代理", "disabled");
   }
 
   setStats(stats) {
@@ -156,6 +165,8 @@ export class EmotionUI {
   }
 
   reset() {
+    this.status = "idle";
+    this.statusMessage = "";
     this.readout.reset();
     this.readoutEl.classList.add("is-unavailable");
     this.readout.setUnavailable("情感模型未启动");

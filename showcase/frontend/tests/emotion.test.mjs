@@ -6,18 +6,44 @@ import {
   EMOTION_KEYS,
   EMOTION_LABELS,
   softmax,
+  feProbabilities,
   topEmotions,
   emotionToCats,
   clampAu,
   auPresence,
 } from "../src/emotion/labels.js";
 import { eyePairTransform } from "../src/emotion/align.js";
+import { LiveGate } from "../src/emotion/runtime.js";
 
 test("emotion contract keeps all 8 classes including contempt", () => {
   assert.equal(EMOTION_KEYS.length, 8);
   assert.ok(EMOTION_KEYS.includes("contempt"));
   assert.equal(EMOTION_LABELS.contempt, "Contempt");
   assert.equal(new Set(EMOTION_KEYS).size, 8);
+});
+
+test("FE sigmoid probabilities are used directly, not softmaxed", () => {
+  const raw = [0.10, 0.22, 0.08, 0.11, 0.09, 0.12, 0.14, 0.14];
+  assert.deepEqual(feProbabilities(raw), raw);
+  // A softmax of these probabilities would change values; contract must not.
+  const transformed = softmax(raw);
+  assert.notDeepEqual(transformed, raw);
+});
+
+test("live gate blocks concurrent calls during delayed ensure", async () => {
+  const gate = new LiveGate();
+  let active = 0;
+  let maxActive = 0;
+  async function delayedCall() {
+    if (!gate.tryStart()) return;
+    active++;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 10)); // simulate ensure()
+    active--;
+    gate.finish();
+  }
+  await Promise.all([delayedCall(), delayedCall(), delayedCall()]);
+  assert.equal(maxActive, 1);
 });
 
 test("softmax and top3 never drop the eighth class", () => {

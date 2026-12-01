@@ -32,13 +32,6 @@ function featureTensor(feature) {
   return new ORT.Tensor("float32", data instanceof Float32Array ? data : new Float32Array(data), [1, 512]);
 }
 
-function softmax(values) {
-  const max = Math.max(...values);
-  const exps = Array.from(values, (v) => Math.exp(v - max));
-  const sum = exps.reduce((a, b) => a + b, 0);
-  return exps.map((v) => v / sum);
-}
-
 async function load(config) {
   modelConfig = config;
   if (sessions) return { ok: true, cached: true, provider: "wasm", loadMs: 0 };
@@ -74,7 +67,8 @@ async function infer(rgb) {
     const presence = await sessions.presence.run({ feature });
     const auMs = performance.now() - auStart;
 
-    const probabilities = softmax(Array.from(fe.FEs.data));
+    // FE 图末尾已是 Sigmoid；FEs 是 0..1 概率，不再做 softmax。
+    const probabilities = Array.from(fe.FEs.data);
     const auIntensity = {};
     const auPresence = {};
     AU_INTENSITY_KEYS.forEach((key, i) => {

@@ -44,6 +44,13 @@ export function topEmotions(probabilities, n = 3) {
     .slice(0, n);
 }
 
+export function feProbabilities(values) {
+  return EMOTION_KEYS.map((_, i) => {
+    const value = Number(values?.[i]);
+    return Number.isFinite(value) ? value : 0;
+  });
+}
+
 export function emotionToCats(probabilities) {
   return EMOTION_KEYS.map((key, i) => ({
     categoryName: key,

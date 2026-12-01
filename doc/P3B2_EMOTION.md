@@ -13,7 +13,7 @@
 
 - Web Worker + ORT Web 1.22.0 WASM；不使用 WebGPU。
 - 输入 RGB 224x224 NCHW，ImageNet mean/std。
-- `FE` 输出 8 类 softmax；`AU Encoder` -> `AU Intensity [1,12]` + `AU Presence [1,12]`。
+- `FE` 输出 8 类 Sigmoid 概率（0..1，ONNX 图末尾为 Sigmoid）；不做第二次 softmax；`AU Encoder` -> `AU Intensity [1,12]` + `AU Presence [1,12]`。
 - 8 类固定顺序：neutral, happiness, sadness, surprise, fear, disgust, anger, contempt。
 - intensity 标签：1,2,4,5,6,9,12,15,17,20,25,26。
 - presence 标签：1,2,4,6,7,10,12,14,15,17,23,24；两表分开。

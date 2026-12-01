@@ -4,7 +4,7 @@
 
 ```text
 node --check：全部通过
-node --test tests/*.test.mjs：51/51 通过
+node --test tests/*.test.mjs：53/53 通过
 ```
 
 ## 浏览器 smoke
