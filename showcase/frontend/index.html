@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DASH · 微表情皮套人</title>
-<link rel="stylesheet" href="styles.css?v=12">
+<link rel="stylesheet" href="styles.css?v=13">
 <script type="importmap">
 {"imports":{
   "three": "./vendor/three.module.js",
@@ -103,6 +103,7 @@
 
       <div class="render-box">
         <canvas id="avatar-canvas"></canvas>
+        <div class="emotion-overlay" id="emotion-overlay" hidden></div>
         <div class="render-idle" id="render-idle">
           <img src="assets/img/icon-axis-3d.svg" alt="">
           <p class="idle-main">等待开始演示</p>
@@ -216,7 +217,23 @@
           <span>请邮件联系</span>
         </div>
       </div>
+      <div class="readout emotion-readout" id="emotion-readout" hidden></div>
       <div class="readout" id="readout" hidden></div>
+      <details class="au-debug" id="au-debug" hidden>
+        <summary class="mono">AU 调试区 · intensity / presence 分表</summary>
+        <div class="au-debug-stats mono" id="au-stats">等待情感结果…</div>
+        <div class="au-debug-grid">
+          <div>
+            <h4 class="mono">AU intensity · 0..5</h4>
+            <table class="au-table"><thead><tr><th>AU</th><th>intensity</th></tr></thead><tbody id="au-intensity-body"></tbody></table>
+          </div>
+          <div>
+            <h4 class="mono">AU presence · 0/1</h4>
+            <table class="au-table"><thead><tr><th>AU</th><th>raw</th><th>present</th></tr></thead><tbody id="au-presence-body"></tbody></table>
+          </div>
+        </div>
+        <p class="au-debug-note">LibreFace 2.0 / USC research non-commercial · presence 与 intensity 标签集不同 · 权重不入库</p>
+      </details>
     </aside>
 
   </main>
@@ -244,6 +261,6 @@
   </div>
 </div>
 
-<script type="module" src="src/main.js?v=16"></script>
+<script type="module" src="src/main.js?v=17"></script>
 </body>
 </html>

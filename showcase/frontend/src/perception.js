@@ -8,7 +8,7 @@ import {
   FilesetResolver,
   HandLandmarker,
   PoseLandmarker,
-} from "../vendor/vision/vision_bundle.mjs?v=16";
+} from "../vendor/vision/vision_bundle.mjs?v=17";
 
 let _fileset = null;
 

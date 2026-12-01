@@ -1,5 +1,5 @@
-import { bodySchedule, toHands, toPose } from "../perception.js?v=16";
-import { estimateIrisGaze } from "../gaze.js?v=16";
+import { bodySchedule, toHands, toPose } from "../perception.js?v=17";
+import { estimateIrisGaze } from "../gaze.js?v=17";
 
 function abortError() {
   return new DOMException("Aborted", "AbortError");
@@ -13,6 +13,8 @@ export async function processVideo(video, adapter, options = {}) {
     seekTimeoutMs = 2500,
     poseLandmarker = null,
     handLandmarker = null,
+    emotionSampler = null,
+    emotionSampleMs = 250,
   } = options;
 
   if (!Number.isFinite(strideMs) || strideMs <= 0) {
@@ -77,6 +79,7 @@ export async function processVideo(video, adapter, options = {}) {
 
   let lastPose = null;
   let lastHands = null;
+  let nextEmotionAt = 0;
   for (let t = 0, i = 0; t < durationMs; t += strideMs, i++) {
     if (signal?.aborted) throw abortError();
 
@@ -116,6 +119,16 @@ export async function processVideo(video, adapter, options = {}) {
     if (frame?.landmarks) {
       const gaze = estimateIrisGaze(frame.landmarks);
       if (gaze?.valid) item.gaze = gaze;
+    }
+
+    // 情感/AU 按 250 ms 采样；视频回放只使用这些样本，不伪造中间值。
+    if (emotionSampler && frame?.landmarks?.length && t >= nextEmotionAt) {
+      nextEmotionAt = t + emotionSampleMs;
+      try {
+        const emotion = await emotionSampler(video, frame, timestampMs);
+        if (emotion) item.emotion = emotion;
+      } catch {}
+      if (signal?.aborted) throw abortError();
     }
 
     frames.push(item);
