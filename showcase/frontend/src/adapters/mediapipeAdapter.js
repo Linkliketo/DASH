@@ -1,6 +1,6 @@
-import { createFaceLandmarker, toFrame } from "../perception.js?v=17";
-import { ensureModel, blobToBuffer } from "../modelstore.js?v=17";
-import { CONTRACT_VERSION } from "./adapter.js?v=17";
+import { createFaceLandmarker, toFrame } from "../perception.js?v=19";
+import { ensureModel, blobToBuffer } from "../modelstore.js?v=19";
+import { CONTRACT_VERSION } from "./adapter.js?v=19";
 
 const CAPABILITIES = Object.freeze({
   landmarks: 478,

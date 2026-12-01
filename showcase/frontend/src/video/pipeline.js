@@ -1,5 +1,5 @@
-import { bodySchedule, toHands, toPose } from "../perception.js?v=17";
-import { estimateIrisGaze } from "../gaze.js?v=17";
+import { bodySchedule, toHands, toPose } from "../perception.js?v=19";
+import { estimateIrisGaze } from "../gaze.js?v=19";
 
 function abortError() {
   return new DOMException("Aborted", "AbortError");
@@ -109,6 +109,7 @@ export async function processVideo(video, adapter, options = {}) {
       item.blendshapes = frame.blendshapes;
       item.landmarks = frame.landmarks;
       item.headEuler = frame.headEuler;
+      item.headMatrix = frame.headMatrix;
       item.aspect = Number.isFinite(frame.aspect) && frame.aspect > 0 ? frame.aspect : videoAspect;
     }
     if (lastPose) {
@@ -117,7 +118,10 @@ export async function processVideo(video, adapter, options = {}) {
     }
     if (lastHands) item.hands = lastHands;
     if (frame?.landmarks) {
-      const gaze = estimateIrisGaze(frame.landmarks);
+      const gaze = estimateIrisGaze(frame.landmarks, {
+        headMatrix: frame.headMatrix,
+        headEuler: frame.headEuler,
+      });
       if (gaze?.valid) item.gaze = gaze;
     }
 

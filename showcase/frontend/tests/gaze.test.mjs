@@ -57,3 +57,80 @@ test("iris gaze returns null without valid irises", () => {
   assert.equal(estimateIrisGaze(points), null);
   assert.equal(estimateIrisGaze([]), null);
 });
+
+function headYawMatrix(yawDeg, pitchDeg = 0) {
+  const y = (yawDeg * Math.PI) / 180;
+  const p = (pitchDeg * Math.PI) / 180;
+  const cy = Math.cos(y), sy = Math.sin(y);
+  const cp = Math.cos(p), sp = Math.sin(p);
+  // R = Ry(yaw) * Rx(pitch), row-major 4x4; head -> camera.
+  // MediaPipe head->camera: +yaw maps forward [0,0,-1] to +x (R = Ry(-yaw)).
+  const r = [
+    [cy, -sy * sp, -sy * cp, 0],
+    [0, cp, -sp, 0],
+    [sy, cy * sp, cy * cp, 0],
+    [0, 0, 0, 1],
+  ];
+  // JS MediaPipe data is column-major; return it in that layout.
+  return [
+    r[0][0], r[1][0], r[2][0], r[3][0],
+    r[0][1], r[1][1], r[2][1], r[3][1],
+    r[0][2], r[1][2], r[2][2], r[3][2],
+    r[0][3], r[1][3], r[2][3], r[3][3],
+  ];
+}
+
+test("head compensation removes a matched head yaw", () => {
+  const points = shiftIris(baseLandmarks(), 0.0355, 0);
+  const camera = estimateIrisGaze(points);
+  assert.ok(camera.yawDeg > 15 && camera.yawDeg < 25);
+  const compensated = estimateIrisGaze(points, {
+    headMatrix: headYawMatrix(camera.yawDeg),
+    headEuler: { x: 0, y: camera.yawDeg, z: 0 },
+  });
+  assert.equal(compensated.headCompensation, "matrix");
+  assert.ok(Math.abs(compensated.headLocal.yawDeg) < 0.5);
+  assert.ok(Math.abs(compensated.camera.yawDeg - camera.yawDeg) < 1e-6);
+  assert.ok(Math.abs(compensated.headLocal.direction.y) < 1e-6);
+});
+
+test("head compensation fallback uses headEuler and marks the method", () => {
+  const points = shiftIris(baseLandmarks(), 0.0355, 0);
+  const camera = estimateIrisGaze(points);
+  const compensated = estimateIrisGaze(points, { headEuler: { x: 0, y: camera.yawDeg, z: 0 } });
+  assert.equal(compensated.headCompensation, "euler");
+  assert.ok(Math.abs(compensated.headLocal.yawDeg) < 0.5);
+});
+
+test("no head pose keeps headLocal equal to camera and never produces NaN", () => {
+  const gaze = estimateIrisGaze(shiftIris(baseLandmarks(), 0.01, -0.01));
+  assert.equal(gaze.headCompensation, "none");
+  assert.equal(gaze.headLocal.yawDeg, gaze.camera.yawDeg);
+  assert.ok(Number.isFinite(gaze.headLocal.yawDeg));
+  const invalid = estimateIrisGaze(shiftIris(baseLandmarks(), 0.01, 0), { headMatrix: new Array(16).fill(NaN) });
+  assert.equal(invalid.headCompensation, "none");
+  assert.ok(Number.isFinite(invalid.headLocal.yawDeg));
+});
+
+test("mirror flips both camera and headLocal yaw", () => {
+  const points = shiftIris(baseLandmarks(), 0.02, -0.01);
+  const gaze = estimateIrisGaze(points, { headEuler: { x: 0, y: 10, z: 0 } });
+  const mirrored = mirrorGaze(gaze);
+  assert.equal(mirrored.camera.yawDeg, -gaze.camera.yawDeg);
+  assert.equal(mirrored.headLocal.yawDeg, -gaze.headLocal.yawDeg);
+  assert.equal(mirrored.camera.pitchDeg, gaze.camera.pitchDeg);
+  assert.equal(mirrored.headLocal.pitchDeg, gaze.headLocal.pitchDeg);
+});
+
+test("head compensation removes a matched head pitch", () => {
+  const points = shiftIris(baseLandmarks(), 0, -0.01);
+  const camera = estimateIrisGaze(points);
+  assert.ok(camera.pitchDeg > 0);
+  const compensated = estimateIrisGaze(points, {
+    headMatrix: headYawMatrix(0, camera.pitchDeg),
+    headEuler: { x: -camera.pitchDeg, y: 0, z: 0 },
+  });
+  assert.equal(compensated.headCompensation, "matrix");
+  assert.ok(Math.abs(compensated.headLocal.pitchDeg) < 0.5);
+  assert.ok(Math.abs(compensated.headLocal.yawDeg) < 0.5);
+});

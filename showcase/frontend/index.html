@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DASH · 微表情皮套人</title>
-<link rel="stylesheet" href="styles.css?v=13">
+<link rel="stylesheet" href="styles.css?v=14">
 <script type="importmap">
 {"imports":{
   "three": "./vendor/three.module.js",
@@ -82,6 +82,7 @@
       </div>
       <p class="hint" id="body-mode-note">B 模式为实验性功能，性能未达 30 FPS；真实摄像头方向尚未验收。</p>
       <p class="hint" id="gaze-source-note">视线：虹膜几何近似（LibreFace 未加载）</p>
+      <p class="hint gaze-debug mono" id="gaze-debug" hidden></p>
 
       <div class="card-foot">
         <span class="hint" id="input-hint">* 全程本地运行 · 不上传任何图像</span>
@@ -261,6 +262,6 @@
   </div>
 </div>
 
-<script type="module" src="src/main.js?v=18"></script>
+<script type="module" src="src/main.js?v=19"></script>
 </body>
 </html>

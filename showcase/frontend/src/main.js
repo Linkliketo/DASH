@@ -1,19 +1,19 @@
 // 状态机与组装：landing / stage(camera|photo|video)
 // 感知全部在浏览器本地（MediaPipe Tasks JS），服务器只是静态托管 + 模型分发。
-import { Avatar } from "./avatar.js?v=17";
-import { MeshOverlay } from "./mesh.js?v=17";
-import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=17";
-import { SourceInput } from "./input.js?v=17";
-import { poseMetrics, handMetrics } from "./metrics.js?v=17";
-import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=17";
-import * as perception from "./perception.js?v=17";
-import { estimateIrisGaze } from "./gaze.js?v=17";
-import { createBenchmarkPanel } from "./benchmark.js?v=17";
-import { createAdapter } from "./adapters/registry.js?v=17";
-import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=17";
-import { processVideo } from "./video/pipeline.js?v=17";
-import { EmotionRuntime } from "./emotion/runtime.js?v=18";
-import { EmotionUI } from "./emotion/ui.js?v=17";
+import { Avatar } from "./avatar.js?v=19";
+import { MeshOverlay } from "./mesh.js?v=19";
+import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=19";
+import { SourceInput } from "./input.js?v=19";
+import { poseMetrics, handMetrics } from "./metrics.js?v=19";
+import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=19";
+import * as perception from "./perception.js?v=19";
+import { estimateIrisGaze } from "./gaze.js?v=19";
+import { createBenchmarkPanel } from "./benchmark.js?v=19";
+import { createAdapter } from "./adapters/registry.js?v=19";
+import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=19";
+import { processVideo } from "./video/pipeline.js?v=19";
+import { EmotionRuntime } from "./emotion/runtime.js?v=19";
+import { EmotionUI } from "./emotion/ui.js?v=19";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -50,6 +50,7 @@ const els = {
   auIntensityBody: $("au-intensity-body"),
   auPresenceBody: $("au-presence-body"),
   auStats: $("au-stats"),
+  gazeDebug: $("gaze-debug"),
   overlay: $("overlay"),
   overlayText: $("overlay-text"),
   overlayBtn: $("overlay-btn"),
@@ -90,6 +91,20 @@ let bodyFrame = 0;
 let lastBodyTiming = { poseMs: 0, handMs: 0, totalMs: 0 };
 let gazeFrame = 0;
 let lastGaze = null;
+const gazeStats = { samples: [], fallbacks: 0, headNone: 0, p50Ms: null, p95Ms: null };
+if (typeof window !== "undefined") window.__gazeStats = gazeStats;
+
+function recordGaze(gaze, ms) {
+  if (Number.isFinite(ms)) {
+    gazeStats.samples.push(ms);
+    if (gazeStats.samples.length > 200) gazeStats.samples.shift();
+    const sorted = [...gazeStats.samples].sort((a, b) => a - b);
+    gazeStats.p50Ms = sorted[Math.floor(sorted.length * 0.5)];
+    gazeStats.p95Ms = sorted[Math.floor(sorted.length * 0.95)];
+  }
+  if (!gaze?.valid) gazeStats.fallbacks++;
+  else if (gaze.headCompensation === "none") gazeStats.headNone++;
+}
 
 // 皮套人：manifest 条目 + 懒加载（首次需要时才下载/解析）
 const FALLBACK_AVATAR = {
@@ -419,6 +434,10 @@ function resetOutputState() {
   emotionUI.reset();
   gazeFrame = 0;
   lastGaze = null;
+  if (els.gazeDebug) {
+    els.gazeDebug.hidden = true;
+    els.gazeDebug.textContent = "";
+  }
   avatar?.resetPose();
 }
 
@@ -437,20 +456,46 @@ function flatLandmarks(lm) {
   return lm; // 已是 flat
 }
 
-function updateGaze(landmarks, force = false) {
+function updateGaze(landmarks, force = false, head = {}) {
   if (!landmarks) {
     lastGaze = null;
+    gazeStats.fallbacks++;
     return null;
   }
   if (force || gazeFrame++ % 3 === 0) {
-    lastGaze = estimateIrisGaze(landmarks);
+    const t0 = performance.now();
+    lastGaze = estimateIrisGaze(landmarks, {
+      headMatrix: head.headMatrix,
+      headEuler: head.headEuler,
+    });
+    recordGaze(lastGaze, performance.now() - t0);
   }
   return lastGaze;
 }
 
 function gazeScores(gaze) {
   if (!gaze?.valid) return {};
-  return { gazeYaw: gaze.yawDeg, gazePitch: gaze.pitchDeg };
+  return {
+    gazeYaw: gaze.camera?.yawDeg ?? gaze.yawDeg,
+    gazePitch: gaze.camera?.pitchDeg ?? gaze.pitchDeg,
+    gazeCameraYaw: gaze.camera?.yawDeg ?? gaze.yawDeg,
+    gazeCameraPitch: gaze.camera?.pitchDeg ?? gaze.pitchDeg,
+    gazeHeadYaw: gaze.headLocal?.yawDeg ?? gaze.yawDeg,
+    gazeHeadPitch: gaze.headLocal?.pitchDeg ?? gaze.pitchDeg,
+  };
+}
+
+function updateGazeDebug(gaze, mirror = false) {
+  if (!els.gazeDebug) return;
+  if (!gaze?.valid) {
+    els.gazeDebug.hidden = true;
+    return;
+  }
+  const camera = gaze.camera || { yawDeg: gaze.yawDeg, pitchDeg: gaze.pitchDeg };
+  const head = gaze.headLocal || camera;
+  const fmt = (v) => Number.isFinite(v) ? v.toFixed(1) : "—";
+  els.gazeDebug.textContent = `camera ${fmt(camera.yawDeg)} / ${fmt(camera.pitchDeg)}° · headLocal ${fmt(head.yawDeg)} / ${fmt(head.pitchDeg)}° · ${gaze.headCompensation || "none"}${mirror ? " · mirror" : ""}`;
+  els.gazeDebug.hidden = false;
 }
 
 function bodyExtras(frame) {
@@ -475,7 +520,7 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
   const facePresent = hasOutput(frame);
   const activeGaze = frame.gaze?.valid
     ? frame.gaze
-    : updateGaze(frame.landmarks, snap);
+    : updateGaze(frame.landmarks, snap, frame);
   if (facePresent) {
     lastFacePresentAt = performance.now();
     els.nofaceBadge.hidden = true;
@@ -496,6 +541,8 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
     mesh.clear();
   }
   mesh.drawGaze(activeGaze);
+  if (typeof window !== "undefined") window.__lastGaze = activeGaze;
+  updateGazeDebug(activeGaze, mirror);
   if (advanceReadout) {
     const extras = { ...(mode === "b" ? bodyExtras(frame) : {}), ...gazeScores(activeGaze) };
     if (hasBlendshapes) {
@@ -582,6 +629,10 @@ function backToLanding() {
   bodyFrame = 0;
   gazeFrame = 0;
   lastGaze = null;
+  if (els.gazeDebug) {
+    els.gazeDebug.hidden = true;
+    els.gazeDebug.textContent = "";
+  }
   if (avatar) {
     avatar.setPose(null, null);
     avatar.setHands({ left: null, right: null });
