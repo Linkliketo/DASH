@@ -139,6 +139,13 @@ export const CUSTOM_PART_DEFS = Object.freeze([
     description: "MTH_Joy：嘴角上扬",
   },
   {
+    id: "mouthDimple",
+    targets: ["mth_fun"],
+    source: MAX("mouthDimpleLeft", "mouthDimpleRight"),
+    overrideMouth: "blend",
+    description: "MTH_Fun：用已有 Fun 细嘴型承载嘴角酒窝/侧拉",
+  },
+  {
     id: "mouthFrown",
     targets: ["mth_sorrow"],
     source: MAX("mouthFrownLeft", "mouthFrownRight"),
@@ -444,13 +451,19 @@ function computeDerived(scores) {
   const browOuter = maxOf(v("browOuterUpLeft"), v("browOuterUpRight"));
   const eyeWide = maxOf(v("eyeWideLeft"), v("eyeWideRight"));
   const browDown = maxOf(v("browDownLeft"), v("browDownRight"));
+  const sadMouth = maxOf(
+    v("mouthFrownLeft"), v("mouthFrownRight"),
+    v("mouthLowerDownLeft"), v("mouthLowerDownRight"),
+    v("mouthPressLeft"), v("mouthPressRight"),
+  );
   return {
     browDown,
     browInner,
     browOuter,
     eyeWide,
-    // 与 P0-1 一致：内侧抬眉在眼大/外侧抬眉时更像惊讶，否则更像悲伤。
-    sadBrow: browInner * (1 - eyeWide) * (1 - browOuter),
+    // P4b：内侧抬眉只在有悲伤嘴型证据时较强地驱动 Sorrow/EyeSorrow；
+    // 单独 browInnerUp 仍保留为惊讶/抬眉主通道，避免三重全量驱动。
+    sadBrow: browInner * (1 - eyeWide) * (1 - browOuter) * (0.15 + 0.85 * sadMouth),
   };
 }
 
