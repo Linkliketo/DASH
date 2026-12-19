@@ -18,19 +18,22 @@
 
 | 指标 | P5a 基线 | P5b | 目标 |
 |---|---:|---:|---:|
-| origin Δ p95 / max | .077 / .159 | **.0179 / .0193** | <= .03 / <= .08 |
-| camera Δ p95 / max | 11.61° / 14.45° | **2.38° / 3.27°** | <= 6° / <= 12° |
-| headLocal Δ p95 / max | 43.89° / 48.14° | **4.52° / 4.90°** | <= 12° / <= 20° |
-| origin p50 | .036 | .0139 | — |
-| camera p50 | 3.71° | 0.47° | — |
-| headLocal p50 | 15.56° | 1.67° | — |
+| origin Δ p95 / max | .077 / .159 | **.0177 / .0185** | <= .03 / <= .08 |
+| camera Δ p95 / max | 11.61° / 14.45° | **3.20° / 3.27°** | <= 6° / <= 12° |
+| headLocal Δ p95 / max | 43.89° / 48.14° | **4.95° / 5.12°** | <= 12° / <= 20° |
+| origin p50 | .036 | .0142 | — |
+| camera p50 | 3.71° | 0.51° | — |
+| headLocal p50 | 15.56° | 2.63° | — |
 
-p95 使用 42 个有脸样本之间的相邻差；回放无 NaN，无单帧超限。视频无脸帧仍为 2.4/6.8/7.8s，不产生 gaze。
+上表为连续有脸片段内的相邻差（42 个有脸帧分成 4 段；无脸帧 2.4/6.8/7.8s 会 reset tracker）。回放无 NaN、无片段内单帧超限。
+
+按“无脸必须 reset”的要求，跨无脸段重新出现人脸时会从 raw 重新开始，不再沿用旧帧：全 42 有脸帧若把跨无脸帧的重新进入也算作相邻差，origin p95 .1265 / max .1687、camera p95 3.27° / max 5.09°、headLocal p95 29.02° / max 46.73°。这不是连续片段内的抖动，而是 reset 后新头姿的 raw 起点；P5b 选择优先满足不沿用旧状态。
 
 ## 表情诊断
 
 - `Avatar.setBlendshapes` 的 mapper catch 记录 `lastBlendshapeError`，首次 console.warn；不再空吞。
-- `#expression-debug` 显示：model、landmarks、blendshape 长度/非零数、hasBlendshapes、hasOutput、lastMapping、err。
+- `#expression-debug` 显示：model、landmarks、blendshape 长度/非零数、hasBlendshapes、hasOutput、lastMapping、err；无脸时隐藏并清空旧文案。
+- 无脸路径（camera 无脸分支、`updateGaze(!landmarks)`、video pipeline 无脸帧）都会 reset gaze tracker；有脸->无脸->有脸不会沿用旧 state。
 - `hasLandmarks=true` 且 `hasBlendshapes=false` 时 readout 显示“检测到人脸但无 52 表情输出”，不再混成“该模型无表情输出”。
 - `window.__expressionDiag` 保存同一份诊断对象。
 - P4b preset/custom 映射未改；P5a 42/42 有脸帧表情证据保持不变。

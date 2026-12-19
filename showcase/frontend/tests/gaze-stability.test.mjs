@@ -83,3 +83,17 @@ test("P5b no-face resets tracker and no-head falls back to camera", () => {
   assert.equal(g.headLocal.yawDeg, g.camera.yawDeg);
   assert.ok(Number.isFinite(g.origin.z));
 });
+
+test("P5b no-face reset prevents next face from reusing old tracker state", () => {
+  const tracker = new GazeTracker();
+  const a = shiftIris(baseLandmarks(), 0.02, 0);
+  const b = shiftIris(baseLandmarks(), -0.02, 0);
+  const first = tracker.update(a);
+  assert.ok(first);
+  assert.equal(tracker.update(null), null);
+  const afterGap = tracker.update(b);
+  assert.ok(afterGap);
+  // After a reset the first face must be raw, not EMA-blended with the old face.
+  assert.ok(Math.abs(afterGap.origin.x - afterGap.raw.origin.x) < 1e-9);
+  assert.ok(Math.abs(afterGap.origin.y - afterGap.raw.origin.y) < 1e-9);
+});

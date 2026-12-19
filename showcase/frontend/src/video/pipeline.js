@@ -124,6 +124,9 @@ export async function processVideo(video, adapter, options = {}) {
         headEuler: frame.headEuler,
       });
       if (gaze?.valid) item.gaze = gaze;
+    } else {
+      // Do not carry tracker state across a no-face segment.
+      gazeTracker.update(null);
     }
 
     // 情感/AU 按 250 ms 采样；视频回放只使用这些样本，不伪造中间值。

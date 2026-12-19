@@ -468,9 +468,33 @@ function flatLandmarks(lm) {
   return lm; // 已是 flat
 }
 
+function resetGazeForNoFace() {
+  gazeTracker.reset();
+  lastGaze = null;
+  if (typeof window !== "undefined") window.__lastGaze = null;
+  if (els.gazeDebug) {
+    els.gazeDebug.hidden = true;
+    els.gazeDebug.textContent = "";
+  }
+}
+
+function resetExpressionForNoFace() {
+  expressionDiag.landmarks = 0;
+  expressionDiag.blendshapeLen = 0;
+  expressionDiag.blendshapeNonzero = 0;
+  expressionDiag.hasBlendshapes = false;
+  expressionDiag.hasOutput = false;
+  expressionDiag.lastMapping = !!avatar?.lastMapping;
+  expressionDiag.setBlendshapesError = avatar?.lastBlendshapeError || null;
+  if (els.expressionDebug) {
+    els.expressionDebug.hidden = true;
+    els.expressionDebug.textContent = "";
+  }
+}
+
 function updateGaze(landmarks, force = false, head = {}) {
   if (!landmarks) {
-    lastGaze = null;
+    resetGazeForNoFace();
     gazeStats.fallbacks++;
     return null;
   }
@@ -542,8 +566,9 @@ function updateExpressionDiag(frame, rawBlendshapes, hasBlendshapes, facePresent
   expressionDiag.avatarReady = !!avatar?.ready;
   expressionDiag.setBlendshapesError = avatar?.lastBlendshapeError || null;
   if (!els.expressionDebug) return;
-  if (state === "landing" && !landmarkCount) {
+  if (!landmarkCount && !facePresent) {
     els.expressionDebug.hidden = true;
+    els.expressionDebug.textContent = "";
     return;
   }
   const fmt = (v) => v == null ? "—" : String(v);
@@ -766,9 +791,13 @@ async function cameraLoop() {
             if (frame.landmarks?.length) void analyzeEmotionFor(els.sourceVideo, frame.landmarks);
           } else if (mode === "b" && (lastPose || lastHands)) {
             applyFrame(body, { mirror: true });
+            resetGazeForNoFace();
+            resetExpressionForNoFace();
             emotionUI.setUnavailable("无脸，情感未更新");
           } else {
             mesh.clear();
+            resetGazeForNoFace();
+            resetExpressionForNoFace();
             readout.update([], {}); // 零值推进，轨道不冻结
             emotionUI.setUnavailable("无脸，情感未更新");
           }

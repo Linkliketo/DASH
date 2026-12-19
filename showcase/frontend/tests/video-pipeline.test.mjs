@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { processVideo } from "../src/video/pipeline.js";
 import { blendshapeScores } from "../src/adapters/adapter.js";
+import { estimateIrisGaze } from "../src/gaze.js";
 
 class FakeVideo {
   constructor({ duration = 0.2, emitSeek = true } = {}) {
@@ -202,4 +203,41 @@ test("processVideo preserves adapter aspect and falls back to video dimensions",
   };
   const fallback = await processVideo(new FakeVideo(), noAspect, { strideMs: 66 });
   assert.equal(fallback[0].aspect, 640 / 480);
+});
+
+function gazeLandmarks(shift = 0) {
+  const points = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: -0.01 }));
+  const set = (i, x, y) => { points[i] = { x, y, z: -0.01 }; };
+  set(33, 0.38, 0.50); set(133, 0.46, 0.50);
+  set(362, 0.54, 0.50); set(263, 0.62, 0.50);
+  for (let i = 468; i <= 472; i++) set(i, 0.42 + shift, 0.50);
+  for (let i = 473; i <= 477; i++) set(i, 0.58 + shift, 0.50);
+  return points;
+}
+
+test("processVideo resets gaze tracker on a no-face segment", async () => {
+  const a = gazeLandmarks(0.01);
+  const b = gazeLandmarks(-0.02);
+  const video = new FakeVideo({ duration: 0.2 });
+  const faces = {
+    0: a,
+    66: null,
+    132: b,
+    198: null,
+  };
+  const mixed = {
+    async infer(_video, timestampMs) {
+      const landmarks = faces[timestampMs];
+      return landmarks
+        ? { blendshapes: [], landmarks }
+        : { blendshapes: [] };
+    },
+  };
+  const frames = await processVideo(video, mixed, { strideMs: 66 });
+  assert.ok(frames[0].gaze);
+  assert.equal(frames[1].gaze, undefined);
+  assert.ok(frames[2].gaze);
+  assert.equal(frames[3].gaze, undefined);
+  const rawB = estimateIrisGaze(b);
+  assert.ok(Math.abs(frames[2].gaze.origin.x - rawB.origin.x) < 1e-9);
 });
