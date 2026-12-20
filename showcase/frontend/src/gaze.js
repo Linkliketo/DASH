@@ -91,7 +91,7 @@ function headToCameraInverse(rotation, camera) {
  */
 export function estimateIrisGaze(landmarks, options = {}) {
   if (!Array.isArray(landmarks) || landmarks.length < 478) return null;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, zSum = 0;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (let i = 0; i < 478; i++) {
     const p = landmarks[i];
     if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
@@ -99,7 +99,6 @@ export function estimateIrisGaze(landmarks, options = {}) {
     minY = Math.min(minY, p.y);
     maxX = Math.max(maxX, p.x);
     maxY = Math.max(maxY, p.y);
-    if (i < 468 && Number.isFinite(p.z)) zSum += p.z;
   }
   const leftCorners = avg(landmarks, LEFT_EYE_CORNERS);
   const rightCorners = avg(landmarks, RIGHT_EYE_CORNERS);
@@ -118,10 +117,20 @@ export function estimateIrisGaze(landmarks, options = {}) {
   );
   if (leftEyeW < faceW * 0.015 || rightEyeW < faceW * 0.015) return null;
 
-  const leftDx = (leftIris.x - leftCorners.x) / leftEyeW;
-  const leftDy = (leftIris.y - leftCorners.y) / leftEyeW;
-  const rightDx = (rightIris.x - rightCorners.x) / rightEyeW;
-  const rightDy = (rightIris.y - rightCorners.y) / rightEyeW;
+  // P5b: eye-width baseline protection. Blink/eye closure must not shrink
+  // the denominator into a direction spike; tracker can hold low-open frames.
+  const baseline = options?.eyeWidthBaseline;
+  const leftBase = Number.isFinite(baseline?.left) && baseline.left > 0 ? baseline.left : null;
+  const rightBase = Number.isFinite(baseline?.right) && baseline.right > 0 ? baseline.right : null;
+  const leftDen = leftBase ? Math.max(leftEyeW, leftBase * 0.85) : leftEyeW;
+  const rightDen = rightBase ? Math.max(rightEyeW, rightBase * 0.85) : rightEyeW;
+  const leftOpen = leftBase ? leftEyeW / leftBase : 1;
+  const rightOpen = rightBase ? rightEyeW / rightBase : 1;
+  const lowEyeOpen = !!baseline && (leftOpen < 0.65 || rightOpen < 0.65);
+  const leftDx = (leftIris.x - leftCorners.x) / leftDen;
+  const leftDy = (leftIris.y - leftCorners.y) / leftDen;
+  const rightDx = (rightIris.x - rightCorners.x) / rightDen;
+  const rightDy = (rightIris.y - rightCorners.y) / rightDen;
   const dx = (leftDx + rightDx) / 2;
   const dy = (leftDy + rightDy) / 2;
   if (![dx, dy].every(Number.isFinite) || Math.hypot(dx, dy) > 1.2) return null;
@@ -158,9 +167,10 @@ export function estimateIrisGaze(landmarks, options = {}) {
   const headEuler = options?.headEuler;
   return {
     origin: {
-      x: (minX + maxX) / 2,
-      y: (minY + maxY) / 2,
-      z: zSum / 468,
+      // P5b: midpoint of eye centers, using only 33/133 and 362/263 corners.
+      x: (leftCorners.x + rightCorners.x) / 2,
+      y: (leftCorners.y + rightCorners.y) / 2,
+      z: (leftCorners.z + rightCorners.z) / 2,
     },
     // 兼容 P2：顶层 direction/yaw/pitch 仍是 camera 方向。
     direction,
@@ -171,6 +181,10 @@ export function estimateIrisGaze(landmarks, options = {}) {
     headCompensation,
     meta: {
       headCompensation,
+      originMethod: "eye-center-midpoint",
+      eyeWidths: { left: leftEyeW, right: rightEyeW },
+      eyeOpen: { left: leftOpen, right: rightOpen },
+      lowEyeOpen,
       headYawDeg: Number.isFinite(headEuler?.y) ? headEuler.y : null,
       headPitchDeg: Number.isFinite(headEuler?.x) ? headEuler.x : null,
     },
@@ -178,6 +192,162 @@ export function estimateIrisGaze(landmarks, options = {}) {
     confidence: clamp(confidence, 0.3, 1),
     valid: true,
   };
+}
+
+
+// P5b: camera/headLocal each use an ellipse/unit-circle constraint, not independent box clamps.
+export function constrainGazeEllipse(yawDeg, pitchDeg, maxYaw = 30, maxPitch = 20) {
+  if (![yawDeg, pitchDeg].every(Number.isFinite) || !(maxYaw > 0) || !(maxPitch > 0)) {
+    return { yawDeg: 0, pitchDeg: 0, limited: false };
+  }
+  const u = yawDeg / maxYaw;
+  const v = pitchDeg / maxPitch;
+  const radius = Math.hypot(u, v);
+  if (radius <= 1) return { yawDeg, pitchDeg, limited: false };
+  const k = 1 / radius;
+  return { yawDeg: yawDeg * k, pitchDeg: pitchDeg * k, limited: true };
+}
+
+export const GAZE_TRACKER_DEFAULTS = Object.freeze({
+  originAlpha: 0.30,
+  cameraAlpha: 0.35,
+  headAlpha: 0.15,
+  maxOriginStep: 0.012,
+  maxCameraStep: 2.5,
+  maxHeadStep: 3.5,
+  cameraMaxYaw: 30,
+  cameraMaxPitch: 20,
+  headMaxYaw: 30,
+  headMaxPitch: 20,
+  holdMs: 500,
+});
+
+export class GazeTracker {
+  constructor(options = {}) {
+    this.options = { ...GAZE_TRACKER_DEFAULTS, ...options };
+    this.reset();
+  }
+
+  reset() {
+    this.last = null;
+    this.lastAt = 0;
+    this.eyeBaseline = null;
+  }
+
+  _smooth(prev, next, alpha, maxStep) {
+    if (!Number.isFinite(prev)) return next;
+    if (!Number.isFinite(next)) return prev;
+    const target = prev + (next - prev) * alpha;
+    const delta = Math.max(-maxStep, Math.min(maxStep, target - prev));
+    return prev + delta;
+  }
+
+  _smoothVec(prev, next) {
+    return {
+      x: this._smooth(prev?.x, next.x, this.options.originAlpha, this.options.maxOriginStep),
+      y: this._smooth(prev?.y, next.y, this.options.originAlpha, this.options.maxOriginStep),
+      z: this._smooth(prev?.z, next.z, this.options.originAlpha, this.options.maxOriginStep),
+    };
+  }
+
+  _smoothAngles(prev, yawDeg, pitchDeg, alpha, maxStep) {
+    return {
+      yawDeg: this._smooth(prev?.yawDeg, yawDeg, alpha, maxStep),
+      pitchDeg: this._smooth(prev?.pitchDeg, pitchDeg, alpha, maxStep),
+    };
+  }
+
+  _makeGaze(origin, cameraAngles, headAngles, raw, extraMeta = {}) {
+    const camera = constrainGazeEllipse(cameraAngles.yawDeg, cameraAngles.pitchDeg, this.options.cameraMaxYaw, this.options.cameraMaxPitch);
+    const head = constrainGazeEllipse(headAngles.yawDeg, headAngles.pitchDeg, this.options.headMaxYaw, this.options.headMaxPitch);
+    const cameraDirection = directionFromAngles(camera.yawDeg, camera.pitchDeg);
+    const headDirection = directionFromAngles(head.yawDeg, head.pitchDeg);
+    if (!cameraDirection || !headDirection) return null;
+    return {
+      origin,
+      direction: cameraDirection,
+      yawDeg: camera.yawDeg,
+      pitchDeg: camera.pitchDeg,
+      camera: { direction: cameraDirection, yawDeg: camera.yawDeg, pitchDeg: camera.pitchDeg },
+      headLocal: { direction: headDirection, yawDeg: head.yawDeg, pitchDeg: head.pitchDeg },
+      headCompensation: raw.headCompensation,
+      raw: {
+        origin: raw.origin,
+        camera: raw.camera,
+        headLocal: raw.headLocal,
+        headCompensation: raw.headCompensation,
+        eyeWidths: raw.meta?.eyeWidths,
+        eyeOpen: raw.meta?.eyeOpen,
+        lowEyeOpen: raw.meta?.lowEyeOpen,
+      },
+      meta: {
+        ...raw.meta,
+        originMethod: "eye-center-midpoint",
+        smoothed: true,
+        skipped: false,
+        skipReason: raw.meta?.lowEyeOpen ? "low-eye-open" : null,
+        limits: {
+          camera: [this.options.cameraMaxYaw, this.options.cameraMaxPitch],
+          headLocal: [this.options.headMaxYaw, this.options.headMaxPitch],
+        },
+        ellipseLimited: {
+          camera: camera.limited,
+          headLocal: head.limited,
+        },
+        ...extraMeta,
+      },
+      source: "iris",
+      confidence: raw.confidence,
+      valid: true,
+    };
+  }
+
+  update(landmarks, { headMatrix, headEuler } = {}) {
+    if (!Array.isArray(landmarks) || landmarks.length < 478) {
+      this.last = null;
+      this.lastAt = 0;
+      return null;
+    }
+    const now = performance.now();
+    const raw = estimateIrisGaze(landmarks, {
+      headMatrix,
+      headEuler,
+      eyeWidthBaseline: this.eyeBaseline,
+    });
+    if (!raw) {
+      if (this.last && now - this.lastAt <= this.options.holdMs) {
+        return {
+          ...this.last,
+          meta: { ...this.last.meta, skipped: true, skipReason: "low-confidence-or-iris" },
+          skipped: true,
+        };
+      }
+      return null;
+    }
+    if (raw.meta.eyeWidths) {
+      if (!this.eyeBaseline) {
+        this.eyeBaseline = { left: raw.meta.eyeWidths.left, right: raw.meta.eyeWidths.right };
+      } else if (!raw.meta.lowEyeOpen) {
+        this.eyeBaseline.left = 0.9 * this.eyeBaseline.left + 0.1 * raw.meta.eyeWidths.left;
+        this.eyeBaseline.right = 0.9 * this.eyeBaseline.right + 0.1 * raw.meta.eyeWidths.right;
+      }
+    }
+    const prev = this.last;
+    const origin = this._smoothVec(prev?.origin, raw.origin);
+    const low = !!raw.meta.lowEyeOpen && !!prev;
+    const cameraTarget = low ? prev.camera : raw.camera;
+    const headTarget = low ? prev.headLocal : raw.headLocal;
+    const cameraAngles = this._smoothAngles(prev?.camera, cameraTarget.yawDeg, cameraTarget.pitchDeg, this.options.cameraAlpha, this.options.maxCameraStep);
+    const headAngles = this._smoothAngles(prev?.headLocal, headTarget.yawDeg, headTarget.pitchDeg, this.options.headAlpha, this.options.maxHeadStep);
+    const result = this._makeGaze(origin, cameraAngles, headAngles, raw, {
+      skipped: !!raw.meta.lowEyeOpen,
+      skipReason: raw.meta.lowEyeOpen ? "low-eye-open" : null,
+    });
+    if (!result) return prev || null;
+    this.last = result;
+    this.lastAt = now;
+    return result;
+  }
 }
 
 // test-only helper；主路径使用 Avatar.setGaze 的 mirror 参数 + CSS 镜像。

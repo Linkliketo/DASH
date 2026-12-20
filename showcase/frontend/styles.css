@@ -925,3 +925,5 @@ a.link-card:hover { transform: rotate(0deg) translateY(-4px); }
 }
 
 .gaze-debug { font-size: 10px; color: var(--ink-soft); opacity: 0.85; }
+
+.expression-debug { font-size: 10px; color: var(--ink-soft); opacity: 0.85; }

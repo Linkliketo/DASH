@@ -1,19 +1,19 @@
 // 状态机与组装：landing / stage(camera|photo|video)
 // 感知全部在浏览器本地（MediaPipe Tasks JS），服务器只是静态托管 + 模型分发。
-import { Avatar } from "./avatar.js?v=20";
-import { MeshOverlay } from "./mesh.js?v=20";
-import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=20";
-import { SourceInput } from "./input.js?v=20";
-import { poseMetrics, handMetrics } from "./metrics.js?v=20";
-import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=20";
-import * as perception from "./perception.js?v=20";
-import { estimateIrisGaze } from "./gaze.js?v=20";
-import { createBenchmarkPanel } from "./benchmark.js?v=20";
-import { createAdapter } from "./adapters/registry.js?v=20";
-import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=20";
-import { processVideo } from "./video/pipeline.js?v=20";
-import { EmotionRuntime } from "./emotion/runtime.js?v=20";
-import { EmotionUI } from "./emotion/ui.js?v=20";
+import { Avatar } from "./avatar.js?v=21";
+import { MeshOverlay } from "./mesh.js?v=21";
+import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=21";
+import { SourceInput } from "./input.js?v=21";
+import { poseMetrics, handMetrics } from "./metrics.js?v=21";
+import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=21";
+import * as perception from "./perception.js?v=21";
+import { GazeTracker } from "./gaze.js?v=21";
+import { createBenchmarkPanel } from "./benchmark.js?v=21";
+import { createAdapter } from "./adapters/registry.js?v=21";
+import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=21";
+import { processVideo } from "./video/pipeline.js?v=21";
+import { EmotionRuntime } from "./emotion/runtime.js?v=21";
+import { EmotionUI } from "./emotion/ui.js?v=21";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -51,6 +51,7 @@ const els = {
   auPresenceBody: $("au-presence-body"),
   auStats: $("au-stats"),
   gazeDebug: $("gaze-debug"),
+  expressionDebug: $("expression-debug"),
   overlay: $("overlay"),
   overlayText: $("overlay-text"),
   overlayBtn: $("overlay-btn"),
@@ -89,10 +90,16 @@ let lastPose = null;
 let lastHands = null;
 let bodyFrame = 0;
 let lastBodyTiming = { poseMs: 0, handMs: 0, totalMs: 0 };
-let gazeFrame = 0;
 let lastGaze = null;
-const gazeStats = { samples: [], fallbacks: 0, headNone: 0, p50Ms: null, p95Ms: null };
+const gazeTracker = new GazeTracker();
+const gazeStats = { samples: [], fallbacks: 0, headNone: 0, skips: 0, p50Ms: null, p95Ms: null };
 if (typeof window !== "undefined") window.__gazeStats = gazeStats;
+const expressionDiag = {
+  model: null, landmarks: 0, blendshapeLen: 0, blendshapeNonzero: 0,
+  hasBlendshapes: false, hasOutput: false, lastMapping: false,
+  setBlendshapesError: null, avatarReady: false,
+};
+if (typeof window !== "undefined") window.__expressionDiag = expressionDiag;
 
 function recordGaze(gaze, ms) {
   if (Number.isFinite(ms)) {
@@ -104,6 +111,7 @@ function recordGaze(gaze, ms) {
   }
   if (!gaze?.valid) gazeStats.fallbacks++;
   else if (gaze.headCompensation === "none") gazeStats.headNone++;
+  if (gaze?.meta?.skipped || gaze?.skipped) gazeStats.skips++;
 }
 
 // 皮套人：manifest 条目 + 懒加载（首次需要时才下载/解析）
@@ -432,11 +440,15 @@ function resetOutputState() {
   readout.reset();
   emotionRuntime.reset();
   emotionUI.reset();
-  gazeFrame = 0;
+  gazeTracker.reset();
   lastGaze = null;
   if (els.gazeDebug) {
     els.gazeDebug.hidden = true;
     els.gazeDebug.textContent = "";
+  }
+  if (els.expressionDebug) {
+    els.expressionDebug.hidden = true;
+    els.expressionDebug.textContent = "";
   }
   avatar?.resetPose();
 }
@@ -462,14 +474,12 @@ function updateGaze(landmarks, force = false, head = {}) {
     gazeStats.fallbacks++;
     return null;
   }
-  if (force || gazeFrame++ % 3 === 0) {
-    const t0 = performance.now();
-    lastGaze = estimateIrisGaze(landmarks, {
-      headMatrix: head.headMatrix,
-      headEuler: head.headEuler,
-    });
-    recordGaze(lastGaze, performance.now() - t0);
-  }
+  const t0 = performance.now();
+  lastGaze = gazeTracker.update(landmarks, {
+    headMatrix: head.headMatrix,
+    headEuler: head.headEuler,
+  });
+  recordGaze(lastGaze, performance.now() - t0);
   return lastGaze;
 }
 
@@ -493,8 +503,14 @@ function updateGazeDebug(gaze, mirror = false) {
   }
   const camera = gaze.camera || { yawDeg: gaze.yawDeg, pitchDeg: gaze.pitchDeg };
   const head = gaze.headLocal || camera;
+  const rawCamera = gaze.raw?.camera || camera;
+  const rawHead = gaze.raw?.headLocal || head;
   const fmt = (v) => Number.isFinite(v) ? v.toFixed(1) : "—";
-  els.gazeDebug.textContent = `camera ${fmt(camera.yawDeg)} / ${fmt(camera.pitchDeg)}° · headLocal ${fmt(head.yawDeg)} / ${fmt(head.pitchDeg)}° · ${gaze.headCompensation || "none"}${mirror ? " · mirror" : ""}`;
+  const fmtOrigin = (v) => Number.isFinite(v) ? v.toFixed(3) : "—";
+  const ellipse = gaze.meta?.ellipseLimited;
+  const limitText = ellipse ? `ellipse ${ellipse.camera ? "C" : "-"}${ellipse.headLocal ? "H" : "-"}` : "ellipse -";
+  const skip = gaze.meta?.skipReason || gaze.meta?.skipped && "skipped" || "none";
+  els.gazeDebug.textContent = `origin ${fmtOrigin(gaze.origin?.x)},${fmtOrigin(gaze.origin?.y)} · camera ${fmt(camera.yawDeg)}/${fmt(camera.pitchDeg)} (raw ${fmt(rawCamera.yawDeg)}/${fmt(rawCamera.pitchDeg)}) · headLocal ${fmt(head.yawDeg)}/${fmt(head.pitchDeg)} (raw ${fmt(rawHead.yawDeg)}/${fmt(rawHead.pitchDeg)}) · ${gaze.headCompensation || "none"} · ${limitText} · skip ${skip}${mirror ? " · mirror" : ""}`;
   els.gazeDebug.hidden = false;
 }
 
@@ -514,10 +530,32 @@ function bodyExtras(frame) {
   return extras;
 }
 
+function updateExpressionDiag(frame, rawBlendshapes, hasBlendshapes, facePresent, landmarkCount) {
+  const bs = Array.isArray(rawBlendshapes) ? rawBlendshapes : [];
+  expressionDiag.model = activeModelName;
+  expressionDiag.landmarks = landmarkCount;
+  expressionDiag.blendshapeLen = bs.length;
+  expressionDiag.blendshapeNonzero = bs.filter((x) => Number(x?.score) > 1e-4).length;
+  expressionDiag.hasBlendshapes = hasBlendshapes;
+  expressionDiag.hasOutput = facePresent;
+  expressionDiag.lastMapping = !!avatar?.lastMapping;
+  expressionDiag.avatarReady = !!avatar?.ready;
+  expressionDiag.setBlendshapesError = avatar?.lastBlendshapeError || null;
+  if (!els.expressionDebug) return;
+  if (state === "landing" && !landmarkCount) {
+    els.expressionDebug.hidden = true;
+    return;
+  }
+  const fmt = (v) => v == null ? "—" : String(v);
+  els.expressionDebug.textContent = `表情 ${fmt(activeModelName)} · land ${landmarkCount} · blendshape ${bs.length}/${expressionDiag.blendshapeNonzero} · hasBs ${hasBlendshapes} · out ${facePresent} · map ${expressionDiag.lastMapping}${expressionDiag.setBlendshapesError ? ` · err ${expressionDiag.setBlendshapesError}` : ""}`;
+  els.expressionDebug.hidden = false;
+}
+
 function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false } = {}) {
   const blendshapes = normalizeBlendshapes(frame.blendshapes);
   const hasBlendshapes = !!(blendshapes && blendshapes.length > 0);
   const facePresent = hasOutput(frame);
+  const landmarkCount = frame.landmarks?.length || 0;
   const activeGaze = frame.gaze?.valid
     ? frame.gaze
     : updateGaze(frame.landmarks, snap, frame);
@@ -531,6 +569,7 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
     avatar.setHeadEuler(neutralHeadEuler(frame.headEuler), { mirror });
     els.renderIdle.hidden = true;
   }
+  updateExpressionDiag(frame, blendshapes, hasBlendshapes, facePresent, landmarkCount);
   if (mode === "b") {
     avatar.setPose(frame.poseImage, frame.poseWorld);
     avatar.setHands(frame.hands || { left: null, right: null });
@@ -550,7 +589,9 @@ function applyFrame(frame, { advanceReadout = true, mirror = false, snap = false
       readout.update(blendshapes, extras);
     } else {
       readout.update([], extras);
-      readout.setUnavailable("该模型无表情输出");
+      readout.setUnavailable(landmarkCount > 0
+        ? "检测到人脸但无 52 表情输出"
+        : "该模型无表情输出");
     }
   }
 }
@@ -627,11 +668,15 @@ function backToLanding() {
   lastPose = null;
   lastHands = null;
   bodyFrame = 0;
-  gazeFrame = 0;
+  gazeTracker.reset();
   lastGaze = null;
   if (els.gazeDebug) {
     els.gazeDebug.hidden = true;
     els.gazeDebug.textContent = "";
+  }
+  if (els.expressionDebug) {
+    els.expressionDebug.hidden = true;
+    els.expressionDebug.textContent = "";
   }
   if (avatar) {
     avatar.setPose(null, null);
@@ -748,6 +793,7 @@ async function startPhoto(file) {
   }
   if (!(await ensureAvatarLoaded())) return;
   const runId = ++photoRunId;
+  gazeTracker.reset();
   emotionRuntime.reset();
   enterStage("photo");
   setStatus("分析照片中…（本地推理）");

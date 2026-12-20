@@ -1,5 +1,5 @@
-import { bodySchedule, toHands, toPose } from "../perception.js?v=20";
-import { estimateIrisGaze } from "../gaze.js?v=20";
+import { bodySchedule, toHands, toPose } from "../perception.js?v=21";
+import { GazeTracker } from "../gaze.js?v=21";
 
 function abortError() {
   return new DOMException("Aborted", "AbortError");
@@ -80,6 +80,7 @@ export async function processVideo(video, adapter, options = {}) {
   let lastPose = null;
   let lastHands = null;
   let nextEmotionAt = 0;
+  const gazeTracker = new GazeTracker();
   for (let t = 0, i = 0; t < durationMs; t += strideMs, i++) {
     if (signal?.aborted) throw abortError();
 
@@ -118,7 +119,7 @@ export async function processVideo(video, adapter, options = {}) {
     }
     if (lastHands) item.hands = lastHands;
     if (frame?.landmarks) {
-      const gaze = estimateIrisGaze(frame.landmarks, {
+      const gaze = gazeTracker.update(frame.landmarks, {
         headMatrix: frame.headMatrix,
         headEuler: frame.headEuler,
       });
