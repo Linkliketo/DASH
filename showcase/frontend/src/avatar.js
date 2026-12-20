@@ -2,10 +2,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils, VRMExpression, VRMExpressionMorphTargetBind } from "@pixiv/three-vrm";
-import { Rig } from "./rig.js?v=20";
-import { mapHeadEuler } from "./mirror.js?v=20";
-import { buildProfile, FaceMapper } from "./vrm_face/facemap.mjs?v=20";
-import { buildCustomProfile, CustomFaceMapper, groupBindsByMesh } from "./vrm_face/morphscan.mjs?v=20";
+import { Rig } from "./rig.js?v=21";
+import { mapHeadEuler } from "./mirror.js?v=21";
+import { buildProfile, FaceMapper } from "./vrm_face/facemap.mjs?v=21";
+import { buildCustomProfile, CustomFaceMapper, groupBindsByMesh } from "./vrm_face/morphscan.mjs?v=21";
 
 export class Avatar {
   constructor(canvas) {
@@ -29,6 +29,8 @@ export class Avatar {
     this.customSnapMapper = null;
     this.faceMode = "preset";
     this.lastMapping = null;
+    this.lastBlendshapeError = null;
+    this._warnedBlendshapeError = false;
     // 性能埋点：渲染循环的真实耗时（benchmark 读取）
     this.lastTiming = { rigMs: 0, renderMs: 0, totalMs: 0 };
     this.renderedFrames = 0;
@@ -314,7 +316,13 @@ export class Avatar {
     let out;
     try {
       out = mapper.update(cats, { dt, mirror });
-    } catch {
+      this.lastBlendshapeError = null;
+    } catch (error) {
+      this.lastBlendshapeError = error?.message || String(error);
+      if (!this._warnedBlendshapeError) {
+        this._warnedBlendshapeError = true;
+        console.warn("[DASH] face mapper update failed", error);
+      }
       return;
     }
 
