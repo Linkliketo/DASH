@@ -29,6 +29,7 @@ export const EMOTION_GROUPS = [
   { title: "情感 EMOTION", tracks: EMOTION_KEYS },
 ];
 
+// Legacy utility used only to contrast with the FE contract; never applied to FE output.
 export function softmax(values) {
   if (!values?.length) return [];
   const max = Math.max(...values);
@@ -44,11 +45,33 @@ export function topEmotions(probabilities, n = 3) {
     .slice(0, n);
 }
 
-export function feProbabilities(values) {
+// FE 最后一层是 Sigmoid：8 个值是独立 0..1 多标签输出，不是概率分布。
+// 保留 raw；非有限/负数按 0 处理，不把 >1 的值截断成 1。
+export function feSigmoidRaw(values) {
   return EMOTION_KEYS.map((_, i) => {
     const value = Number(values?.[i]);
-    return Number.isFinite(value) ? value : 0;
+    return Number.isFinite(value) && value > 0 ? value : 0;
   });
+}
+
+// Backward-compatible alias; callers must not treat this as a probability vector.
+export const feProbabilities = feSigmoidRaw;
+
+// 显示用 L1 相对分布：s_i / sum(s)。sum=0 时用均匀 1/8 作为安全 fallback，
+// 并在 emotionSum 中保留真实 0，避免 NaN 和静默伪造原始证据。
+export function normalizeEmotion(values) {
+  const raw = feSigmoidRaw(values);
+  const sum = raw.reduce((a, b) => a + b, 0);
+  const uniform = 1 / EMOTION_KEYS.length;
+  const normalized = sum > 0 && Number.isFinite(sum)
+    ? raw.map((value) => value / sum)
+    : raw.map(() => uniform);
+  return {
+    emotion: emotionToScores(normalized),
+    emotionRaw: emotionToScores(raw),
+    emotionSum: sum,
+    top3: topEmotions(normalized, 3).map(({ key, score }) => ({ key, score })),
+  };
 }
 
 export function emotionToCats(probabilities) {

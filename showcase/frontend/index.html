@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DASH · 微表情皮套人</title>
-<link rel="stylesheet" href="styles.css?v=16">
+<link rel="stylesheet" href="styles.css?v=17">
 <script type="importmap">
 {"imports":{
   "three": "./vendor/three.module.js",
@@ -80,13 +80,10 @@
         <button class="mode-btn active" data-mode="a">仅面部识别</button>
         <button class="mode-btn" data-mode="b" title="实验性功能：当前性能未达 30 FPS">全体识别（实验）</button>
       </div>
-      <p class="hint" id="body-mode-note">B 模式为实验性功能，性能未达 30 FPS；真实摄像头方向尚未验收。</p>
-      <p class="hint" id="gaze-source-note">视线：虹膜几何近似（LibreFace 未加载）</p>
       <p class="hint gaze-debug mono" id="gaze-debug" hidden></p>
       <p class="hint expression-debug mono" id="expression-debug" hidden></p>
 
       <div class="card-foot">
-        <span class="hint" id="input-hint">* 全程本地运行 · 不上传任何图像</span>
         <button class="btn btn-dark" id="btn-secondary" hidden>换一张</button>
       </div>
     </section>
@@ -220,6 +217,7 @@
         </div>
       </div>
       <div class="readout emotion-readout" id="emotion-readout" hidden></div>
+      <p class="hint mono emotion-debug" id="emotion-debug" hidden></p>
       <div class="readout" id="readout" hidden></div>
       <details class="au-debug" id="au-debug" hidden>
         <summary class="mono">AU 调试区 · intensity / presence 分表</summary>
@@ -263,6 +261,6 @@
   </div>
 </div>
 
-<script type="module" src="src/main.js?v=21"></script>
+<script type="module" src="src/main.js?v=22"></script>
 </body>
 </html>

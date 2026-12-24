@@ -13,7 +13,7 @@
 
 - Web Worker + ORT Web 1.22.0 WASM；不使用 WebGPU。
 - 输入 RGB 224x224 NCHW，ImageNet mean/std。
-- `FE` 输出 8 类 Sigmoid 概率（0..1，ONNX 图末尾为 Sigmoid）；不做第二次 softmax；`AU Encoder` -> `AU Intensity [1,12]` + `AU Presence [1,12]`。
+- `FE` 输出 8 类独立 Sigmoid 多标签值（0..1，ONNX 图末尾为 Sigmoid）；不是概率分布，不做 softmax。P5c 起 worker 保留 `emotionRaw`/`emotionSum`，显示层用 L1 相对分布 `emotion = raw_i / sum(raw)`；`AU Encoder` -> `AU Intensity [1,12]` + `AU Presence [1,12]`。
 - 8 类固定顺序：neutral, happiness, sadness, surprise, fear, disgust, anger, contempt。
 - intensity 标签：1,2,4,5,6,9,12,15,17,20,25,26。
 - presence 标签：1,2,4,6,7,10,12,14,15,17,23,24；两表分开。
@@ -29,8 +29,9 @@
 
 ## UI 行为
 
-- 右上角 HTML overlay：完整 8 类中 top-3 + 概率条；Contempt 参与排序；不画进 canvas；`pointer-events: none`。
+- 右上角 HTML overlay：完整 8 类中 top-3 + 相对分布条；Contempt 参与排序；不画进 canvas；`pointer-events: none`。
 - 独立 emotion readout：8 条轨道、10 s 窗口，位于现有 52 维 readout 之前；不混入 52 条轨道。
+- 显示值为 L1 相对分布，不是官方 Sigmoid 原始概率；`#emotion-debug` 显示 raw / sum / normalized，供 P5d 诊断。
 - AU 调试区默认折叠：intensity 与 presence 分表，不在主界面铺 24 条。
 - 无结果/加载失败：隐藏 overlay/AU 数值，readout 显示不可用；不把 null 当 0。
 - 摄像头：约 4 Hz 实时更新；照片：完成后一次；视频：处理时每 250 ms 采样，回放只使用样本，回拖用最近样本。

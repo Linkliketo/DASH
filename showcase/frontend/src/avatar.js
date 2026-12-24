@@ -2,10 +2,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils, VRMExpression, VRMExpressionMorphTargetBind } from "@pixiv/three-vrm";
-import { Rig } from "./rig.js?v=21";
-import { mapHeadEuler } from "./mirror.js?v=21";
-import { buildProfile, FaceMapper } from "./vrm_face/facemap.mjs?v=21";
-import { buildCustomProfile, CustomFaceMapper, groupBindsByMesh } from "./vrm_face/morphscan.mjs?v=21";
+import { Rig } from "./rig.js?v=22";
+import { mapHeadEuler } from "./mirror.js?v=22";
+import { buildProfile, FaceMapper } from "./vrm_face/facemap.mjs?v=22";
+import { buildCustomProfile, CustomFaceMapper, groupBindsByMesh } from "./vrm_face/morphscan.mjs?v=22";
 
 export class Avatar {
   constructor(canvas) {

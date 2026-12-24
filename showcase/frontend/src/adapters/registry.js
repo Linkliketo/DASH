@@ -1,4 +1,4 @@
-import { CONTRACT_VERSION } from "./adapter.js?v=21";
+import { CONTRACT_VERSION } from "./adapter.js?v=22";
 
 const DEFAULT_MANIFEST_URL = "models/manifest.json";
 const SUPPORTED_OUTPUT_SCHEMAS = new Set(["canonical-face-v1"]);
@@ -39,7 +39,7 @@ export async function createAdapter(entry, options = {}) {
   const kind = normalizeKind(entry);
 
   if (kind === "mediapipe-task") {
-    const { createMediaPipeAdapter } = await import("./mediapipeAdapter.js?v=21");
+    const { createMediaPipeAdapter } = await import("./mediapipeAdapter.js?v=22");
     return validateAdapter(createMediaPipeAdapter(entry, options), entry);
   }
 
