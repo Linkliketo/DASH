@@ -62,7 +62,7 @@ export class EmotionRuntime {
 
   _ensureWorker() {
     if (this.worker) return;
-    this.worker = new Worker(new URL("./worker.js", import.meta.url), { name: "libreface-emotion" });
+    this.worker = new Worker(new URL("./worker.js?v=22", import.meta.url), { name: "libreface-emotion" });
     this.worker.onmessage = (event) => {
       const msg = event.data || {};
       const pending = this.pending.get(msg.id);

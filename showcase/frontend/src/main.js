@@ -1,19 +1,19 @@
 // 状态机与组装：landing / stage(camera|photo|video)
 // 感知全部在浏览器本地（MediaPipe Tasks JS），服务器只是静态托管 + 模型分发。
-import { Avatar } from "./avatar.js?v=21";
-import { MeshOverlay } from "./mesh.js?v=21";
-import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=21";
-import { SourceInput } from "./input.js?v=21";
-import { poseMetrics, handMetrics } from "./metrics.js?v=21";
-import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=21";
-import * as perception from "./perception.js?v=21";
-import { GazeTracker } from "./gaze.js?v=21";
-import { createBenchmarkPanel } from "./benchmark.js?v=21";
-import { createAdapter } from "./adapters/registry.js?v=21";
-import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=21";
-import { processVideo } from "./video/pipeline.js?v=21";
-import { EmotionRuntime } from "./emotion/runtime.js?v=21";
-import { EmotionUI } from "./emotion/ui.js?v=21";
+import { Avatar } from "./avatar.js?v=22";
+import { MeshOverlay } from "./mesh.js?v=22";
+import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=22";
+import { SourceInput } from "./input.js?v=22";
+import { poseMetrics, handMetrics } from "./metrics.js?v=22";
+import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=22";
+import * as perception from "./perception.js?v=22";
+import { GazeTracker } from "./gaze.js?v=22";
+import { createBenchmarkPanel } from "./benchmark.js?v=22";
+import { createAdapter } from "./adapters/registry.js?v=22";
+import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=22";
+import { processVideo } from "./video/pipeline.js?v=22";
+import { EmotionRuntime } from "./emotion/runtime.js?v=22";
+import { EmotionUI } from "./emotion/ui.js?v=22";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -46,6 +46,7 @@ const els = {
   readoutEl: $("readout"),
   emotionReadoutEl: $("emotion-readout"),
   emotionOverlay: $("emotion-overlay"),
+  emotionDebug: $("emotion-debug"),
   auDebug: $("au-debug"),
   auIntensityBody: $("au-intensity-body"),
   auPresenceBody: $("au-presence-body"),
@@ -146,6 +147,7 @@ const emotionUI = new EmotionUI({
   auIntensityBody: els.auIntensityBody,
   auPresenceBody: els.auPresenceBody,
   stats: els.auStats,
+  debug: els.emotionDebug,
 });
 const emotionRuntime = new EmotionRuntime({
   onStatus: (status, message) => {

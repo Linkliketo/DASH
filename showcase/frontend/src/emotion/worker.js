@@ -67,8 +67,18 @@ async function infer(rgb) {
     const presence = await sessions.presence.run({ feature });
     const auMs = performance.now() - auStart;
 
-    // FE 图末尾已是 Sigmoid；FEs 是 0..1 概率，不再做 softmax。
-    const probabilities = Array.from(fe.FEs.data);
+    // FE 图末尾已是 Sigmoid：FEs 是 8 个独立 0..1 多标签输出，不是概率分布。
+    // 保留 raw sigmoid；显示用 emotion 做 L1 相对分布，绝不再做 softmax。
+    // 此归一化逻辑必须与 labels.js 的 normalizeEmotion 保持一致。
+    const raw = EMOTION_KEYS.map((_, i) => {
+      const value = Number(fe.FEs.data?.[i]);
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    });
+    const emotionSum = raw.reduce((a, b) => a + b, 0);
+    const uniform = 1 / EMOTION_KEYS.length;
+    const normalized = emotionSum > 0 && Number.isFinite(emotionSum)
+      ? raw.map((value) => value / emotionSum)
+      : raw.map(() => uniform);
     const auIntensity = {};
     const auPresence = {};
     AU_INTENSITY_KEYS.forEach((key, i) => {
@@ -80,13 +90,15 @@ async function infer(rgb) {
       auPresence[key] = { raw: Number.isFinite(value) ? value : null, present: value >= 0.5 };
     });
     const top3 = EMOTION_KEYS
-      .map((key, i) => ({ key, score: probabilities[i] }))
+      .map((key, i) => ({ key, score: normalized[i] }))
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
     return {
       ok: true,
       provider: "wasm",
-      emotion: Object.fromEntries(EMOTION_KEYS.map((key, i) => [key, probabilities[i]])),
+      emotion: Object.fromEntries(EMOTION_KEYS.map((key, i) => [key, normalized[i]])),
+      emotionRaw: Object.fromEntries(EMOTION_KEYS.map((key, i) => [key, raw[i]])),
+      emotionSum,
       top3,
       auIntensity,
       auPresence,

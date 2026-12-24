@@ -6,7 +6,8 @@ import {
   EMOTION_KEYS,
   EMOTION_LABELS,
   softmax,
-  feProbabilities,
+  feSigmoidRaw,
+  normalizeEmotion,
   topEmotions,
   emotionToCats,
   clampAu,
@@ -22,12 +23,57 @@ test("emotion contract keeps all 8 classes including contempt", () => {
   assert.equal(new Set(EMOTION_KEYS).size, 8);
 });
 
-test("FE sigmoid probabilities are used directly, not softmaxed", () => {
+test("FE raw sigmoid is retained and display uses L1 relative distribution", () => {
   const raw = [0.10, 0.22, 0.08, 0.11, 0.09, 0.12, 0.14, 0.14];
-  assert.deepEqual(feProbabilities(raw), raw);
-  // A softmax of these probabilities would change values; contract must not.
-  const transformed = softmax(raw);
-  assert.notDeepEqual(transformed, raw);
+  assert.deepEqual(feSigmoidRaw(raw), raw);
+  const result = normalizeEmotion(raw);
+  assert.deepEqual(Object.values(result.emotionRaw), raw);
+  assert.ok(Math.abs(result.emotionSum - raw.reduce((a, b) => a + b, 0)) < 1e-9);
+  const normalized = Object.values(result.emotion);
+  assert.ok(Math.abs(normalized.reduce((a, b) => a + b, 0) - 1) < 1e-9);
+  assert.deepEqual(normalized, raw.map((value) => value / result.emotionSum));
+  // FE output is multi-label sigmoid; never apply softmax to it.
+  assert.notDeepEqual(normalized, softmax(raw));
+  assert.ok(normalized.every(Number.isFinite));
+});
+
+test("normalized emotion top3 and readout cats stay consistent", () => {
+  const result = normalizeEmotion([0.05, 0.9, 0.02, 0.3, 0.01, 0.01, 0.6, 0.02]);
+  const cats = emotionToCats(EMOTION_KEYS.map((key) => result.emotion[key]));
+  const top = topEmotions(cats.map((c) => c.score), 3);
+  assert.deepEqual(result.top3.map((item) => item.key), ["happiness", "anger", "surprise"]);
+  assert.deepEqual(top.map((item) => item.key), result.top3.map((item) => item.key));
+  for (const item of result.top3) {
+    assert.ok(Math.abs(item.score - result.emotion[item.key]) < 1e-9);
+  }
+});
+
+test("extreme sigmoid values stay finite and normalized", () => {
+  for (const raw of [
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 1, 0, 0, 0, 0, 0, 0],
+    [1, 1, 1, 1, 1, 1, 1, 1],
+  ]) {
+    const result = normalizeEmotion(raw);
+    const values = Object.values(result.emotion);
+    assert.ok(values.every(Number.isFinite));
+    assert.ok(Math.abs(values.reduce((a, b) => a + b, 0) - 1) < 1e-9);
+    assert.equal(result.emotionSum, raw.reduce((a, b) => a + b, 0));
+  }
+  const zero = normalizeEmotion([0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.ok(Object.values(zero.emotion).every((value) => Math.abs(value - 0.125) < 1e-9));
+  const single = normalizeEmotion([0, 1, 0, 0, 0, 0, 0, 0]);
+  assert.equal(single.emotion.happiness, 1);
+  assert.equal(single.top3[0].key, "happiness");
+  const ones = normalizeEmotion([1, 1, 1, 1, 1, 1, 1, 1]);
+  assert.ok(Object.values(ones.emotion).every((value) => Math.abs(value - 0.125) < 1e-9));
+});
+
+test("raw above one is preserved and not clamped before normalization", () => {
+  const result = normalizeEmotion([0, 2, 0, 0, 0, 0, 0, 0]);
+  assert.equal(result.emotionRaw.happiness, 2);
+  assert.equal(result.emotion.happiness, 1);
+  assert.equal(result.emotionSum, 2);
 });
 
 test("live gate blocks concurrent calls during delayed ensure", async () => {

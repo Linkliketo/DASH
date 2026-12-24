@@ -7,6 +7,7 @@ import {
   EMOTION_LABELS,
   emotionToCats,
   emotionToScores,
+  topEmotions,
 } from "./labels.js";
 
 function format(value, digits = 2) {
@@ -14,11 +15,12 @@ function format(value, digits = 2) {
 }
 
 export class EmotionUI {
-  constructor({ overlay, readout, auDebug, auIntensityBody, auPresenceBody, stats }) {
+  constructor({ overlay, readout, auDebug, auIntensityBody, auPresenceBody, stats, debug }) {
     this.overlay = overlay;
     this.readoutEl = readout;
     this.auDebug = auDebug;
     this.statsEl = stats;
+    this.debugEl = debug;
     this.readout = new Readout(readout, EMOTION_GROUPS);
     this.intensityCells = new Map();
     this.presenceCells = new Map();
@@ -59,17 +61,44 @@ export class EmotionUI {
     }
   }
 
+  _normalized(result) {
+    return EMOTION_KEYS.map((key) => {
+      const value = Number(result?.emotion?.[key]);
+      return Number.isFinite(value) ? value : 0;
+    });
+  }
+
+  _setDebug(result) {
+    const raw = result?.emotionRaw || {};
+    const normalized = result?.emotion || {};
+    const sum = result?.emotionSum;
+    const top = result?.emotion ? topEmotions(this._normalized(result), 3) : null;
+    if (typeof window !== "undefined") {
+      window.__emotionDebug = result?.emotion ? {
+        raw,
+        sum,
+        normalized,
+        top3: top?.map(({ key, score }) => ({ key, score })) || null,
+      } : null;
+    }
+    if (!this.debugEl) return;
+    if (!result?.emotion) {
+      this.debugEl.hidden = true;
+      this.debugEl.textContent = "";
+      return;
+    }
+    const fmtMap = (map) => EMOTION_KEYS.map((key) => `${key} ${format(Number(map?.[key]), 3)}`).join(" ");
+    this.debugEl.textContent = `raw ${fmtMap(raw)}\nsum ${format(Number(sum), 3)}\nnormalized ${fmtMap(normalized)}`;
+    this.debugEl.hidden = false;
+  }
+
   _setOverlay(result) {
     if (!result?.emotion) {
       this.overlay.hidden = true;
       return;
     }
-    const top = result.top3?.length
-      ? result.top3
-      : EMOTION_KEYS
-        .map((key) => ({ key, score: result.emotion[key] ?? 0 }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 3);
+    // Always derive overlay from normalized emotion; never display raw sigmoid.
+    const top = topEmotions(this._normalized(result), 3);
     this.overlay.innerHTML = `<div class="emotion-overlay-title mono">EMOTION · TOP3</div><div class="emotion-overlay-rows"></div>`;
     const rows = this.overlay.querySelector(".emotion-overlay-rows");
     for (const item of top) {
@@ -90,6 +119,8 @@ export class EmotionUI {
       rows.appendChild(row);
     }
     this.overlay.dataset.emotion = JSON.stringify(result.emotion);
+    this.overlay.dataset.emotionRaw = JSON.stringify(result.emotionRaw || {});
+    this.overlay.dataset.emotionSum = String(result.emotionSum ?? "");
     this.overlay.hidden = false;
   }
 
@@ -102,8 +133,9 @@ export class EmotionUI {
     this.statusMessage = "";
     this.readoutEl.classList.remove("is-unavailable");
     this.readout.clearUnavailable();
-    this.readout.update(emotionToCats(EMOTION_KEYS.map((key) => result.emotion[key])));
+    this.readout.update(emotionToCats(this._normalized(result)));
     this._setOverlay(result);
+    this._setDebug(result);
     this._setAU(result);
     if (this.auDebug) this.auDebug.hidden = false;
   }
@@ -125,6 +157,7 @@ export class EmotionUI {
     this.readout.clearUnavailable();
     this.readout.renderPlayback(frames, tMs);
     this._setOverlay(sample);
+    this._setDebug(sample);
     this._setAU(sample);
     if (this.auDebug) this.auDebug.hidden = false;
   }
@@ -139,6 +172,7 @@ export class EmotionUI {
     this.readoutEl.classList.add("is-unavailable");
     this.readout.setUnavailable(message);
     this._setOverlay(null);
+    this._setDebug(null);
     this._setAU(null);
   }
 
@@ -172,6 +206,7 @@ export class EmotionUI {
     this.readout.setUnavailable("情感模型未启动");
     this.overlay.hidden = true;
     this.overlay.innerHTML = "";
+    this._setDebug(null);
     this._setAU(null);
     if (this.auDebug) this.auDebug.hidden = true;
   }
