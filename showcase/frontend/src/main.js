@@ -1,19 +1,19 @@
 // 状态机与组装：landing / stage(camera|photo|video)
 // 感知全部在浏览器本地（MediaPipe Tasks JS），服务器只是静态托管 + 模型分发。
-import { Avatar } from "./avatar.js?v=22";
-import { MeshOverlay } from "./mesh.js?v=22";
-import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=22";
-import { SourceInput } from "./input.js?v=22";
-import { poseMetrics, handMetrics } from "./metrics.js?v=22";
-import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=22";
-import * as perception from "./perception.js?v=22";
-import { GazeTracker } from "./gaze.js?v=22";
-import { createBenchmarkPanel } from "./benchmark.js?v=22";
-import { createAdapter } from "./adapters/registry.js?v=22";
-import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=22";
-import { processVideo } from "./video/pipeline.js?v=22";
-import { EmotionRuntime } from "./emotion/runtime.js?v=22";
-import { EmotionUI } from "./emotion/ui.js?v=22";
+import { Avatar } from "./avatar.js?v=23";
+import { MeshOverlay } from "./mesh.js?v=23";
+import { Readout, GROUPS_A, GROUPS_B } from "./readout.js?v=23";
+import { SourceInput } from "./input.js?v=23";
+import { poseMetrics, handMetrics } from "./metrics.js?v=23";
+import { ensureEntry, ensureModel, blobToBuffer, fetchManifest, modelKind } from "./modelstore.js?v=23";
+import * as perception from "./perception.js?v=23";
+import { GazeTracker } from "./gaze.js?v=23";
+import { createBenchmarkPanel } from "./benchmark.js?v=23";
+import { createAdapter } from "./adapters/registry.js?v=23";
+import { blendshapeScores, hasOutput, neutralHeadEuler, normalizeBlendshapes } from "./adapters/adapter.js?v=23";
+import { processVideo } from "./video/pipeline.js?v=23";
+import { EmotionRuntime } from "./emotion/runtime.js?v=23";
+import { EmotionUI } from "./emotion/ui.js?v=23";
 
 const $ = (id) => document.getElementById(id);
 const els = {

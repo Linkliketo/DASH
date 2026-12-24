@@ -15,7 +15,11 @@ let sessions = null;
 let modelConfig = null;
 
 function imageTensor(rgb) {
+  // Producer contract: alignFace returns RGB24 (3 bytes/pixel); never RGBA here.
   const n = 224 * 224;
+  if (rgb?.length !== 3 * n) {
+    throw new Error(`expected RGB24 buffer (${3 * n} bytes), got ${rgb?.length}`);
+  }
   const out = new Float32Array(3 * n);
   for (let i = 0; i < n; i++) {
     for (let c = 0; c < 3; c++) {
