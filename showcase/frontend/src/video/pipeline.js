@@ -1,5 +1,5 @@
-import { bodySchedule, toHands, toPose } from "../perception.js?v=22";
-import { GazeTracker } from "../gaze.js?v=22";
+import { bodySchedule, toHands, toPose } from "../perception.js?v=23";
+import { GazeTracker } from "../gaze.js?v=23";
 
 function abortError() {
   return new DOMException("Aborted", "AbortError");

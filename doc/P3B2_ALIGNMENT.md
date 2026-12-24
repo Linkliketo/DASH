@@ -8,6 +8,7 @@
 - 测试输入：官方 raw 样例的 16 个扰动（旋转、缩放、平移、组合），全部经 MediaPipe FaceLandmarker 检出 478 点。
 - 方法：eye-pair（33/263）与 five-point（33/263/1/61/291）各跑一次。
 - 对齐输出：224x224；eye-pair 目标眼距 74 px；无额外 crop；黑色填充。
+- 输出像素契约：RGB 24bpp（3 字节/像素），`alignFace()` 返回长度 224*224*3；worker 按 RGB stride 3 读取。P5e 修复了此前 RGBA ImageData 被按 stride 3 错读的问题。
 - 参考输出不是人工标注 ground truth，只是“官方对齐样例”的模型输出；漂移仅表示对齐敏感度。
 
 ## 结果

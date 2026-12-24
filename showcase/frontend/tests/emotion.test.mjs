@@ -13,7 +13,7 @@ import {
   clampAu,
   auPresence,
 } from "../src/emotion/labels.js";
-import { eyePairTransform } from "../src/emotion/align.js";
+import { ALIGN_SIZE, alignFace, eyePairTransform, rgbaToRgb } from "../src/emotion/align.js";
 import { LiveGate } from "../src/emotion/runtime.js";
 
 test("emotion contract keeps all 8 classes including contempt", () => {
@@ -151,4 +151,34 @@ test("eye-pair transform rejects missing or degenerate eyes", () => {
   lm[33] = { x: 0.5, y: 0.5 };
   lm[263] = { x: 0.5, y: 0.5 };
   assert.throws(() => eyePairTransform(lm, 100, 100), /eye distance/);
+});
+
+test("rgbaToRgb drops alpha and preserves RGB order", () => {
+  const rgba = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 128]);
+  assert.deepEqual(Array.from(rgbaToRgb(rgba, 2)), [10, 20, 30, 40, 50, 60]);
+  assert.throws(() => rgbaToRgb(new Uint8ClampedArray(4), 2), /invalid RGBA/);
+});
+
+test("alignFace returns RGB24 buffer, not canvas RGBA", () => {
+  const n = ALIGN_SIZE * ALIGN_SIZE;
+  const rgba = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i++) {
+    rgba[i * 4] = i & 255;
+    rgba[i * 4 + 1] = (i * 3) & 255;
+    rgba[i * 4 + 2] = (i * 7) & 255;
+    rgba[i * 4 + 3] = 255;
+  }
+  const ctx = {
+    setTransform() {}, fillRect() {}, translate() {}, rotate() {}, scale() {},
+    drawImage() {}, getImageData() { return { data: rgba }; },
+  };
+  const canvas = { width: 0, height: 0, getContext() { return ctx; } };
+  const lm = [];
+  lm[33] = { x: 0.4, y: 0.5 };
+  lm[263] = { x: 0.6, y: 0.5 };
+  const out = alignFace({ width: 100, height: 100 }, lm, { canvas });
+  assert.equal(out.rgb.length, n * 3);
+  assert.equal(out.rgb.length, ALIGN_SIZE * ALIGN_SIZE * 3);
+  assert.equal(out.meta.pixelFormat, "RGB24");
+  assert.deepEqual(Array.from(out.rgb.slice(0, 9)), [0, 0, 0, 1, 3, 7, 2, 6, 14]);
 });

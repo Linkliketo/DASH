@@ -45,7 +45,7 @@ Worker 结果保留三层：
 结论：
 
 - UI 修复有效：三个样本 normalized 和均为 1.000，`happiness` 不再固定显示 1.00，overlay/readout/debug 一致。
-- **P5d 证据**：三个样本 raw `happiness` 都接近 1；neutral 样本 raw neutral 约 0.37、happy 样本约 0.92、angry 样本约 0.13。原始 Sigmoid 已出现明显饱和/偏差，L1 只能修正显示分布，不能修正模型或对齐。按任务边界，P5d 对齐/模型改动未在 P5c 执行，等待单独批准。
+- **P5d 后续结论**：P5c 时这三个 raw 数值来自 `alignFace` 返回 RGBA、worker 按 RGB stride 3 错读的输入布局 bug；P5d 精确复现后已确认根因，P5e 修复为 RGB24。上述 raw 数值是错误输入证据，不代表正确 RGB 下的模型输出；正确 RGB 复验见 `doc/P5E_RGB_INPUT.md`。
 - 证据：`D:/P5c-evidence/p5c_samples_local.json`、`D:/P5c-evidence/p5c_{neutral,happy,angry}.png`。
 
 ## ZONE1 静态文案清理（同一 PR）

@@ -1,8 +1,25 @@
 // LibreFace 输入对齐：P3b-2 默认 eye-pair similarity。
 // 与 P3b-1/对齐报告一致：33/263 眼角 -> 旋转 + 缩放 + 平移 -> 224x224。
+// 输出契约：RGB 24bpp，3 字节/像素，长度 ALIGN_SIZE*ALIGN_SIZE*3；
+// worker.imageTensor 按 RGB stride 3 读取，不能再传 canvas 的 RGBA ImageData。
 // 不是官方 FaceImageAligner；不做透视/头姿补偿，风险见 doc/P3B2_ALIGNMENT.md。
 export const ALIGN_SIZE = 224;
 export const EYE_TARGET_DISTANCE = 74;
+
+// Canvas getImageData() is RGBA (4 bytes/pixel). LibreFace expects RGB24.
+export function rgbaToRgb(rgba, pixelCount = ALIGN_SIZE * ALIGN_SIZE) {
+  if (!rgba || rgba.length < pixelCount * 4) {
+    throw new Error("invalid RGBA buffer");
+  }
+  const rgb = new Uint8ClampedArray(pixelCount * 3);
+  for (let i = 0, j = 0; i < pixelCount; i++, j += 4) {
+    const k = i * 3;
+    rgb[k] = rgba[j];
+    rgb[k + 1] = rgba[j + 1];
+    rgb[k + 2] = rgba[j + 2];
+  }
+  return rgb;
+}
 
 export function eyePairTransform(landmarks, width, height, targetEyeDistance = EYE_TARGET_DISTANCE) {
   const left = landmarks?.[33];
@@ -47,12 +64,15 @@ export function alignFace(source, landmarks, options = {}) {
   ctx.translate(-t.midX, -t.midY);
   ctx.drawImage(source, 0, 0, width, height);
 
+  const rgba = ctx.getImageData(0, 0, ALIGN_SIZE, ALIGN_SIZE).data;
   return {
-    rgb: ctx.getImageData(0, 0, ALIGN_SIZE, ALIGN_SIZE).data,
+    rgb: rgbaToRgb(rgba, ALIGN_SIZE * ALIGN_SIZE),
     width: ALIGN_SIZE,
     height: ALIGN_SIZE,
     meta: {
       method: "eye-pair",
+      pixelFormat: "RGB24",
+      channels: 3,
       landmarks: landmarks.length,
       source: [width, height],
       eyeDistance: t.eyeDistance,
